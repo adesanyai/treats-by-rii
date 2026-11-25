@@ -1,0 +1,18 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Checkout · Treats By Rii</title><link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;700&family=Fraunces:opsz,wght@9..144,500;9..144,700&display=swap" rel="stylesheet"><link rel="stylesheet" href="css/style.css"></head>
+<body>
+    <div id="hdr">
+
+    </div>
+<main class="wrap page"><h1>Checkout</h1><div class="two co">
+    <form id="cf" class="form">
+        <h3>Your details</h3>
+        <label>Full name<input name="name" required autocomplete="name"></label>
+        <label>Email<input name="email" type="email" required autocomplete="email"></label>
+        <label>Phone number<input name="phone" type="tel" required autocomplete="tel"></label>
+        <label>Delivery address<textarea name="address" rows="3" required></textarea></label>
+        <label>Note (optional)<input name="note" placeholder="Message on cake, delivery time…"></label>
+        <button id="place" class="btn">Place order</button>
+        <small class="muted">You'll see our bank details on the next page.</small>
+    </form>
+<div class="sum"><h3>Order summary</h3><div id="sum" class="items"></div><div class="tot"><span>Total</span><b id="sTot"></b></div></div></div></main>
+<div id="ftr"></div><script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script><script src="js/config.js"></script><script src="js/products.js"></script><script src="js/app.js"></script></body></html>
