@@ -1,0 +1,86 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Admin Dashboard | Treats By Rii</title>
+  <link rel="icon" type="image/png" href="images/favicon.ico">
+
+  <link rel="stylesheet" href="css/style.css">
+  <link rel="stylesheet" href="css/admin.css">
+
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="js/config.js"></script>
+  <script src="js/admin.js" defer></script>
+</head>
+
+<body class="admin-page">
+
+  <header class="admin-header">
+    <a href="index.html" class="admin-brand">Treats By Rii</a>
+
+    <div class="admin-header-actions">
+      <span id="admin-user-email"></span>
+      <button id="admin-signout" type="button">Sign out</button>
+    </div>
+  </header>
+
+  <main class="admin-container">
+
+    <section class="admin-heading">
+      <div>
+        <p class="admin-eyebrow">MANAGEMENT</p>
+        <h1>Admin Dashboard</h1>
+        <p>Manage customer orders and payment confirmations.</p>
+      </div>
+
+      <button id="refresh-orders" type="button">Refresh orders</button>
+    </section>
+
+    <p id="admin-message" role="status" aria-live="polite"></p>
+
+    <section class="admin-stats">
+      <article class="admin-stat">
+        <span>Total orders</span>
+        <strong id="total-orders">0</strong>
+      </article>
+
+      <article class="admin-stat">
+        <span>Awaiting payment</span>
+        <strong id="awaiting-orders">0</strong>
+      </article>
+
+      <article class="admin-stat">
+        <span>Payment submitted</span>
+        <strong id="submitted-orders">0</strong>
+      </article>
+
+      <article class="admin-stat">
+        <span>Confirmed payments</span>
+        <strong id="confirmed-orders">0</strong>
+      </article>
+    </section>
+
+    <section class="admin-orders-section">
+      <div class="admin-orders-heading">
+        <h2>Customer orders</h2>
+
+        <select id="order-filter">
+          <option value="all">All orders</option>
+          <option value="awaiting_payment">Awaiting payment</option>
+          <option value="submitted">Payment submitted</option>
+          <option value="confirmed">Payment confirmed</option>
+          <option value="rejected">Payment rejected</option>
+        </select>
+      </div>
+
+      <div id="orders-list">
+        <p>Loading orders...</p>
+      </div>
+    </section>
+
+  </main>
+
+</body>
+</html>
