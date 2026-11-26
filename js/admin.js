@@ -1,7 +1,7 @@
 
 const CONFIG = window.CONFIG;
 
-const supabase = window.supabase.createClient(
+const adminClient = window.supabase.createClient(
   CONFIG.SUPABASE_URL,
   CONFIG.SUPABASE_ANON_KEY
 );
@@ -44,7 +44,7 @@ function formatDate(date) {
 }
 
 async function getAccessToken() {
-  const { data, error } = await supabase.auth.getSession();
+  const { data, error } = await adminClient.auth.getSession();
 
   if (error) throw error;
   if (!data.session) throw new Error('Your session has expired. Please sign in again.');
@@ -272,7 +272,7 @@ $('#refresh-orders').addEventListener('click', loadOrders);
 $('#order-filter').addEventListener('change', renderOrders);
 
 $('#admin-signout').addEventListener('click', async () => {
-  const { error } = await supabase.auth.signOut();
+  const { error } = await adminClient.auth.signOut();
 
   if (error) {
     showMessage(error.message, true);
@@ -283,7 +283,7 @@ $('#admin-signout').addEventListener('click', async () => {
 });
 
 async function initialiseAdmin() {
-  const { data, error } = await supabase.auth.getSession();
+  const { data, error } = await adminClient.auth.getSession();
 
   if (error || !data.session) {
     window.location.href = 'index.html';
@@ -295,7 +295,7 @@ async function initialiseAdmin() {
   await loadOrders();
 }
 
-supabase.auth.onAuthStateChange((event, session) => {
+adminClient.auth.onAuthStateChange((event, session) => {
   if (event === 'SIGNED_OUT' || !session) {
     window.location.href = 'index.html';
   }
