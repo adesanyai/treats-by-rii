@@ -5,6 +5,7 @@ const BUCKET = 'payment-proofs';
 const SIGNED_URL_EXPIRY = 300;
 
 const PAYMENT_STATUSES = ['confirmed', 'rejected'];
+
 const ORDER_STATUSES = [
   'pending',
   'processing',
@@ -21,7 +22,9 @@ module.exports = async (req, res) => {
   const { SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY } = process.env;
 
   if (!SUPABASE_URL || !SUPABASE_SERVICE_ROLE_KEY) {
-    return res.status(500).json({ error: 'Admin service is not configured.' });
+    return res.status(500).json({
+      error: 'Admin service is not configured.'
+    });
   }
 
   const authHeader = req.headers.authorization || '';
@@ -30,7 +33,9 @@ module.exports = async (req, res) => {
     : '';
 
   if (!accessToken) {
-    return res.status(401).json({ error: 'Please sign in first.' });
+    return res.status(401).json({
+      error: 'Please sign in first.'
+    });
   }
 
   const supabase = createClient(
@@ -50,12 +55,14 @@ module.exports = async (req, res) => {
       await supabase.auth.getUser(accessToken);
 
     if (authError || !authData.user) {
-      return res.status(401).json({ error: 'Your session is invalid. Please sign in again.' });
+      return res.status(401).json({
+        error: 'Your session is invalid. Please sign in again.'
+      });
     }
 
     const user = authData.user;
 
-    // Check the user's actual admin role in the database.
+    // Verify the user's administrator role.
     const { data: admin, error: adminError } = await supabase
       .from('admin_users')
       .select('role')
@@ -65,11 +72,18 @@ module.exports = async (req, res) => {
     if (adminError) throw adminError;
 
     if (!admin || !['owner', 'staff'].includes(admin.role)) {
-      return res.status(403).json({ error: 'You do not have admin access.' });
+      return res.status(403).json({
+        error: 'You do not have admin access.'
+      });
     }
 
-    const { action, orderId, paymentStatus, rejectionNote, orderStatus } =
-      req.body || {};
+    const {
+      action,
+      orderId,
+      paymentStatus,
+      rejectionNote,
+      orderStatus
+    } = req.body || {};
 
     // Load orders and generate temporary private receipt links.
     if (action === 'list-orders') {
@@ -92,7 +106,7 @@ module.exports = async (req, res) => {
           payment_rejection_note
         `)
         .order('created_at', { ascending: false })
-        .limit(100);
+        .limit(500);
 
       if (error) throw error;
 
@@ -101,9 +115,13 @@ module.exports = async (req, res) => {
           let receiptUrl = null;
 
           if (order.payment_proof_path) {
-            const { data, error: signedUrlError } = await supabase.storage
+            const { data, error: signedUrlError } = await supabase
+              .storage
               .from(BUCKET)
-              .createSignedUrl(order.payment_proof_path, SIGNED_URL_EXPIRY);
+              .createSignedUrl(
+                order.payment_proof_path,
+                SIGNED_URL_EXPIRY
+              );
 
             if (signedUrlError) {
               console.error('Receipt link error:', signedUrlError);
@@ -128,31 +146,21 @@ module.exports = async (req, res) => {
 
     // Confirm or reject a submitted payment.
     if (action === 'update-payment') {
-      if (typeof orderId !== 'string' || !PAYMENT_STATUSES.includes(paymentStatus)) {
-        return res.status(400).json({ error: 'Invalid payment update details.' });
-      }
-
-      const { data: existingOrder, error: findError } = await supabase
-        .from('orders')
-        .select('id, payment_status')
-        .eq('id', orderId)
-        .maybeSingle();
-
-      if (findError) throw findError;
-
-      if (!existingOrder) {
-        return res.status(404).json({ error: 'Order not found.' });
-      }
-
-      if (!['submitted', 'rejected'].includes(existingOrder.payment_status)) {
-        return res.status(409).json({
-          error: 'Only submitted or previously rejected payments can be reviewed.'
+      if (
+        typeof orderId !== 'string' ||
+        !PAYMENT_STATUSES.includes(paymentStatus)
+      ) {
+        return res.status(400).json({
+          error: 'Invalid payment update details.'
         });
       }
 
       if (
         paymentStatus === 'rejected' &&
-        (typeof rejectionNote !== 'string' || !rejectionNote.trim())
+        (
+          typeof rejectionNote !== 'string' ||
+          !rejectionNote.trim()
+        )
       ) {
         return res.status(400).json({
           error: 'Please provide a reason for rejecting the payment.'
@@ -170,14 +178,28 @@ module.exports = async (req, res) => {
         verified_by: user.id
       };
 
+      // Only submitted payments can be reviewed.
       const { data: updatedOrder, error: updateError } = await supabase
         .from('orders')
         .update(update)
         .eq('id', orderId)
-        .select('id, order_ref, payment_status, payment_rejection_note, paid_at')
-        .single();
+        .eq('payment_status', 'submitted')
+        .select(`
+          id,
+          order_ref,
+          payment_status,
+          payment_rejection_note,
+          paid_at
+        `)
+        .maybeSingle();
 
       if (updateError) throw updateError;
+
+      if (!updatedOrder) {
+        return res.status(409).json({
+          error: 'This payment is no longer awaiting review. Refresh the orders and try again.'
+        });
+      }
 
       return res.status(200).json({
         ok: true,
@@ -185,20 +207,32 @@ module.exports = async (req, res) => {
       });
     }
 
-    // Update the order's fulfilment status.
+    // Update fulfilment status only after payment confirmation.
     if (action === 'update-order') {
-      if (typeof orderId !== 'string' || !ORDER_STATUSES.includes(orderStatus)) {
-        return res.status(400).json({ error: 'Invalid order update details.' });
+      if (
+        typeof orderId !== 'string' ||
+        !ORDER_STATUSES.includes(orderStatus)
+      ) {
+        return res.status(400).json({
+          error: 'Invalid order update details.'
+        });
       }
 
       const { data: updatedOrder, error: updateError } = await supabase
         .from('orders')
         .update({ order_status: orderStatus })
         .eq('id', orderId)
+        .eq('payment_status', 'confirmed')
         .select('id, order_ref, order_status')
-        .single();
+        .maybeSingle();
 
       if (updateError) throw updateError;
+
+      if (!updatedOrder) {
+        return res.status(409).json({
+          error: 'Only orders with confirmed payments can enter fulfilment.'
+        });
+      }
 
       return res.status(200).json({
         ok: true,
@@ -206,10 +240,13 @@ module.exports = async (req, res) => {
       });
     }
 
-    return res.status(400).json({ error: 'Unknown admin action.' });
+    return res.status(400).json({
+      error: 'Unknown admin action.'
+    });
 
   } catch (error) {
     console.error('Admin API error:', error);
+
     return res.status(500).json({
       error: 'The admin service encountered an error. Please try again.'
     });

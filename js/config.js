@@ -7,9 +7,9 @@ window.CONFIG = {
     bank: 'OPay',
     accountName: 'Adesanya Rehanat Ipadeola',
     accountNumber: '7087866743',
-    whatsapp: '', // country code + number, no + or spaces
-    email: '',
-    phone: '',
-    address: ''
+    whatsapp: '2348114413251', // country code + number, no + or spaces
+    email: 'adesanyarehanatipadeola@gmail.com',
+    phone: '+234 801 234 5678',
+    address: 'Kosofe Lagos, Nigeria'
   }
 };

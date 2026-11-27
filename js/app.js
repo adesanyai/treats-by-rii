@@ -20,7 +20,10 @@ function draw() {
 }
 
 /* ---------- layout ---------- */
-$('#hdr').innerHTML = `<header><div class="wrap bar"><a class="logo" href="index.html">${esc(S.name)}</a><nav id="nav"><a href="index.html">Home</a><a href="index.html#shop">Menu</a><a href="about.html">About</a><a href="contact.html">Contact</a></nav><span id="userInitials" class="user-initials" hidden></span>
+$('#hdr').innerHTML = `<header><div class="wrap bar"><a class="logo" href="index.html">
+  <img src="images/logo.png" alt="${esc(S.name)} logo">
+  <span>${esc(S.name)}</span>
+</a><nav id="nav"><a href="index.html">Home</a><a href="index.html#shop">Menu</a><a href="about.html">About</a><a href="contact.html">Contact</a></nav><span id="userInitials" class="user-initials" hidden></span>
 <button class="btn ghost" id="acct">Sign in</button><button class="btn" id="cartBtn" aria-label="Open cart">Cart <span id="cnt">0</span></button><button id="burger" aria-label="Menu">☰</button></div></header>`;
 $('#ftr').innerHTML = `<footer><div class="wrap"><b>${esc(S.name)}</b><span>${esc(S.address)} · ${esc(S.phone)}</span></div></footer>
 <div id="shade"></div><aside id="drawer"><div class="dh"><h3>Your cart</h3><button class="rm" data-close aria-label="Close">✕</button></div><div id="dItems" class="items"></div><div class="df"><div class="tot"><span>Total</span><b id="dTot"></b></div><a class="btn block" href="checkout.html">Checkout</a></div></aside>
@@ -281,7 +284,7 @@ if ($('#order')) {
       if (submitted) {
         proofInput.disabled = true;
         proofButton.disabled = true;
-        proofButton.textContent = 'Evidence submitted';
+        proofButton.textContent = 'Sent';
       }
     };
 
@@ -295,7 +298,7 @@ if ($('#order')) {
         body: JSON.stringify({ action: 'status', orderRef: o.id, token: uploadToken })
       }).then(r => r.json().then(data => ({ ok: r.ok, data }))).then(({ ok, data }) => {
         if (!ok) throw new Error(data.error || 'Could not check payment status.');
-        if (data.paymentStatus === 'submitted') setProofState('Your payment evidence has been received and is awaiting verification.', true);
+        if (data.paymentStatus === 'submitted') setProofState('Your payment receipt is awaiting confirmation. You’ll receive an email once confirmed.', true);
         if (data.paymentStatus === 'confirmed') setProofState('Your payment has been confirmed. Thank you!', true);
       }).catch(err => console.warn('Payment status check failed:', err));
 
@@ -315,7 +318,7 @@ if ($('#order')) {
               method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
             });
             const result = await response.json();
-            if (!response.ok) throw new Error(result.error || 'Payment evidence could not be processed.');
+            if (!response.ok) throw new Error(result.error || 'Payment receipt could not be processed.');
             return result;
           };
           const signed = await request({ action: 'create-upload', orderRef: o.id, token: uploadToken, contentType: file.type, size: file.size });
@@ -323,7 +326,7 @@ if ($('#order')) {
           const { error: uploadError } = await sb.storage.from('payment-proofs').uploadToSignedUrl(signed.path, signed.token, file, { contentType: file.type, upsert: false });
           if (uploadError) throw uploadError;
           await request({ action: 'complete-upload', orderRef: o.id, token: uploadToken, path: signed.path });
-          setProofState('Your payment evidence has been submitted successfully and is awaiting verification.', true);
+          setProofState('Your payment receipt is awaiting confirmation. You’ll receive an email once confirmed.', true);
         } catch (error) {
           console.error('Payment evidence upload failed:', error);
           proofMessage.textContent = error.message || 'Upload failed. Please try again.';

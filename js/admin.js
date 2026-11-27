@@ -9,9 +9,12 @@ const adminClient = window.supabase.createClient(
 const $ = selector => document.querySelector(selector);
 
 const message = $('#admin-message');
-const ordersList = $('#orders-list');
+const paymentQueue = $('#payment-queue');
+const fulfilmentQueue = $('#fulfilment-queue');
+const orderHistory = $('#order-history');
 
 let currentOrders = [];
+let openPanel = null;
 
 function showMessage(text, isError = false) {
   message.textContent = text;
@@ -43,11 +46,31 @@ function formatDate(date) {
   });
 }
 
+function statusLabel(status) {
+  return String(status || '')
+    .replaceAll('_', ' ');
+}
+
+function statusClass(status) {
+  return `admin-status-${String(status || '').replaceAll('_', '-')}`;
+}
+
+function statusBadge(status) {
+  return `
+    <span class="admin-status ${statusClass(status)}">
+      ${escapeHTML(statusLabel(status))}
+    </span>
+  `;
+}
+
 async function getAccessToken() {
   const { data, error } = await adminClient.auth.getSession();
 
   if (error) throw error;
-  if (!data.session) throw new Error('Your session has expired. Please sign in again.');
+
+  if (!data.session) {
+    throw new Error('Your session has expired. Please sign in again.');
+  }
 
   return data.session.access_token;
 }
@@ -89,134 +112,348 @@ function updateStatistics(orders) {
   ).length;
 }
 
-function renderOrders() {
-  const filter = $('#order-filter').value;
+function getCustomerName(order) {
+  return order.customer?.name || '';
+}
 
-  const filteredOrders = currentOrders.filter(order =>
-    filter === 'all' || order.payment_status === filter
-  );
+function matchesSearch(order, search) {
+  if (!search.trim()) return true;
 
-  if (!filteredOrders.length) {
-    ordersList.innerHTML = '<p>No orders found for this filter.</p>';
+  const customer = order.customer || {};
+
+  const searchableText = [
+    customer.name,
+    customer.email,
+    order.order_ref,
+    order.id
+  ].join(' ').toLowerCase();
+
+  return searchableText.includes(search.trim().toLowerCase());
+}
+
+function matchesDate(order, date) {
+  if (!date) return true;
+
+  const orderDate = new Date(order.created_at)
+    .toLocaleDateString('en-CA');
+
+  return orderDate === date;
+}
+
+function filterOrders(orders, searchId, dateId, statusId, statusField) {
+  const search = $(searchId).value;
+  const date = $(dateId).value;
+  const status = $(statusId).value;
+
+  return orders.filter(order => {
+    const matchesStatus = status === 'all' ||
+      order[statusField] === status;
+
+    return (
+      matchesSearch(order, search) &&
+      matchesDate(order, date) &&
+      matchesStatus
+    );
+  });
+}
+
+function renderActionPanel(order) {
+  if (!openPanel || openPanel.orderId !== order.id) {
+    return '';
+  }
+
+  if (openPanel.type === 'confirm') {
+    return `
+      <div class="admin-action-panel">
+        <h4>Confirm payment</h4>
+        <p>
+          Please ensure that the payment has actually been received
+          before confirming this order.
+        </p>
+
+        <div class="admin-panel-actions">
+          <button type="button"
+            data-action="confirm-submit"
+            data-id="${escapeHTML(order.id)}">
+            Yes, confirm payment
+          </button>
+
+          <button type="button" data-action="cancel-panel">
+            Cancel
+          </button>
+        </div>
+      </div>
+    `;
+  }
+
+  if (openPanel.type === 'reject') {
+    return `
+      <div class="admin-action-panel">
+        <h4>Reject payment</h4>
+        <p>Please provide a reason for rejecting this payment.</p>
+
+        <textarea
+          class="admin-rejection-note"
+          data-rejection-note="${escapeHTML(order.id)}"
+          maxlength="1000"
+          placeholder="Enter the rejection reason..."
+          required
+        ></textarea>
+
+        <div class="admin-panel-actions">
+          <button type="button"
+            data-action="reject-submit"
+            data-id="${escapeHTML(order.id)}">
+            Submit rejection
+          </button>
+
+          <button type="button" data-action="cancel-panel">
+            Cancel
+          </button>
+        </div>
+      </div>
+    `;
+  }
+
+  return '';
+}
+
+function renderOrderCard(order, stage) {
+  const customer = order.customer || {};
+  const items = Array.isArray(order.items) ? order.items : [];
+
+  const itemHTML = items.map(item => `
+    <p>
+      ${escapeHTML(item.name || item.title || 'Item')}
+      × ${escapeHTML(item.quantity || 1)}
+    </p>
+  `).join('');
+
+  const receiptHTML = order.receipt_url &&
+    /^https:\/\//i.test(order.receipt_url)
+    ? `<a href="${escapeHTML(order.receipt_url)}"
+        target="_blank"
+        rel="noopener noreferrer">
+        View payment receipt
+      </a>`
+    : '<span>No receipt uploaded</span>';
+
+  let actions = '';
+
+  if (stage === 'payment' && order.payment_status === 'submitted') {
+    actions = `
+      <div class="admin-order-actions">
+        <button type="button"
+          data-action="confirm"
+          data-id="${escapeHTML(order.id)}">
+          Confirm payment
+        </button>
+
+        <button type="button"
+          data-action="reject"
+          data-id="${escapeHTML(order.id)}">
+          Reject payment
+        </button>
+      </div>
+
+      ${renderActionPanel(order)}
+    `;
+  }
+
+  if (stage === 'fulfilment') {
+    actions = `
+      <div class="admin-order-actions">
+        <select
+          data-order-status="${escapeHTML(order.id)}"
+          aria-label="Update order status">
+
+          ${['pending', 'processing', 'dispatched', 'delivered', 'cancelled'].map(status => `
+            <option value="${status}"
+              ${order.order_status === status ? 'selected' : ''}>
+              ${status.charAt(0).toUpperCase() + status.slice(1)}
+            </option>
+          `).join('')}
+        </select>
+
+        <button type="button"
+          data-action="update-order"
+          data-id="${escapeHTML(order.id)}">
+          Update order status
+        </button>
+      </div>
+    `;
+  }
+
+  return `
+    <article class="admin-order">
+
+      <div class="admin-order-top">
+        <div>
+          <h3>${escapeHTML(order.order_ref)}</h3>
+          <p>${escapeHTML(formatDate(order.created_at))}</p>
+        </div>
+
+        ${statusBadge(order.payment_status)}
+      </div>
+
+      <div class="admin-order-details">
+        <p><strong>Customer:</strong> ${escapeHTML(customer.name)}</p>
+        <p><strong>Email:</strong> ${escapeHTML(customer.email)}</p>
+        <p><strong>Phone:</strong> ${escapeHTML(customer.phone)}</p>
+        <p><strong>Address:</strong> ${escapeHTML(customer.address)}</p>
+        <p><strong>Order note:</strong> ${escapeHTML(customer.note || 'None')}</p>
+
+        <p><strong>Items:</strong></p>
+        ${itemHTML || '<p>No item details available.</p>'}
+
+        <p><strong>Total:</strong> ${formatMoney(order.total)}</p>
+
+        <p>
+          <strong>Order status:</strong>
+          ${statusBadge(order.order_status)}
+        </p>
+
+        <p><strong>Payment receipt:</strong> ${receiptHTML}</p>
+
+        ${order.payment_submitted_at
+          ? `<p><strong>Payment submitted:</strong> ${escapeHTML(formatDate(order.payment_submitted_at))}</p>`
+          : ''}
+
+        ${order.paid_at
+          ? `<p><strong>Payment confirmed:</strong> ${escapeHTML(formatDate(order.paid_at))}</p>`
+          : ''}
+
+        ${order.payment_rejection_note
+          ? `<p><strong>Rejection reason:</strong> ${escapeHTML(order.payment_rejection_note)}</p>`
+          : ''}
+      </div>
+
+      ${actions}
+
+    </article>
+  `;
+}
+
+function renderQueue(container, orders, stage, countElement) {
+  $(countElement).textContent =
+    `${orders.length} ${orders.length === 1 ? 'order' : 'orders'}`;
+
+  if (!orders.length) {
+    container.innerHTML = '<p class="admin-empty">No orders found.</p>';
     return;
   }
 
-  ordersList.innerHTML = filteredOrders.map(order => {
-    const customer = order.customer || {};
-    const items = Array.isArray(order.items) ? order.items : [];
+  container.innerHTML = orders.map(order =>
+    renderOrderCard(order, stage)
+  ).join('');
+}
 
-    const itemHTML = items.map(item => `
-      <p>
-        ${escapeHTML(item.name || item.title || 'Item')}
-        × ${escapeHTML(item.quantity || 1)}
-      </p>
-    `).join('');
+function renderOrders() {
+  const paymentOrders = currentOrders.filter(order =>
+    ['awaiting_payment', 'submitted'].includes(order.payment_status)
+  );
 
-    const receiptHTML = order.receipt_url
-      ? `<a href="${escapeHTML(order.receipt_url)}" target="_blank" rel="noopener noreferrer">View payment receipt</a>`
-      : '<span>No receipt uploaded</span>';
+  const fulfilmentOrders = currentOrders.filter(order =>
+    order.payment_status === 'confirmed' &&
+    !['delivered', 'cancelled'].includes(order.order_status)
+  );
 
-    const paymentActions = order.payment_status === 'submitted'
-      ? `
-        <button type="button" data-action="confirm" data-id="${escapeHTML(order.id)}">
-          Confirm payment
-        </button>
-        <button type="button" data-action="reject" data-id="${escapeHTML(order.id)}">
-          Reject payment
-        </button>
-      `
-      : '';
+  const historyOrders = currentOrders.filter(order =>
+    order.payment_status === 'rejected' ||
+    (
+      order.payment_status === 'confirmed' &&
+      ['delivered', 'cancelled'].includes(order.order_status)
+    )
+  );
 
-    return `
-      <article class="admin-order">
-        <div class="admin-order-top">
-          <div>
-            <h3>${escapeHTML(order.order_ref)}</h3>
-            <p>${escapeHTML(formatDate(order.created_at))}</p>
-          </div>
+  const filteredPayments = filterOrders(
+    paymentOrders,
+    '#payment-search',
+    '#payment-date',
+    '#payment-filter',
+    'payment_status'
+  );
 
-          <span class="admin-status">
-            ${escapeHTML(order.payment_status.replaceAll('_', ' '))}
-          </span>
-        </div>
+  const filteredFulfilment = filterOrders(
+    fulfilmentOrders,
+    '#fulfilment-search',
+    '#fulfilment-date',
+    '#fulfilment-status-filter',
+    'order_status'
+  );
 
-        <div class="admin-order-details">
-          <p><strong>Customer:</strong> ${escapeHTML(customer.name)}</p>
-          <p><strong>Email:</strong> ${escapeHTML(customer.email)}</p>
-          <p><strong>Phone:</strong> ${escapeHTML(customer.phone)}</p>
-          <p><strong>Address:</strong> ${escapeHTML(customer.address)}</p>
-          <p><strong>Order note:</strong> ${escapeHTML(customer.note || 'None')}</p>
+  const historySearch = $('#history-search').value;
+const historyDate = $('#history-date').value;
+const historyStatus = $('#history-status-filter').value;
 
-          <p><strong>Items:</strong></p>
-          ${itemHTML || '<p>No item details available.</p>'}
+const filteredHistory = historyOrders.filter(order => {
+  const matchesStatus = historyStatus === 'all' ||
+    (
+      historyStatus === 'rejected'
+        ? order.payment_status === 'rejected'
+        : order.order_status === historyStatus
+    );
 
-          <p><strong>Total:</strong> ${formatMoney(order.total)}</p>
-          <p><strong>Order status:</strong> ${escapeHTML(order.order_status.replaceAll('_', ' '))}</p>
-          <p><strong>Payment receipt:</strong> ${receiptHTML}</p>
+  return (
+    matchesSearch(order, historySearch) &&
+    matchesDate(order, historyDate) &&
+    matchesStatus
+  );
+});
 
-          ${order.payment_rejection_note
-            ? `<p><strong>Rejection reason:</strong> ${escapeHTML(order.payment_rejection_note)}</p>`
-            : ''}
-        </div>
+  renderQueue(
+    paymentQueue,
+    filteredPayments,
+    'payment',
+    '#payment-queue-count'
+  );
 
-        <div class="admin-order-actions">
-          ${paymentActions}
+  renderQueue(
+    fulfilmentQueue,
+    filteredFulfilment,
+    'fulfilment',
+    '#fulfilment-queue-count'
+  );
 
-          <select data-order-status="${escapeHTML(order.id)}" aria-label="Update order status">
-            ${['pending', 'processing', 'dispatched', 'delivered', 'cancelled'].map(status => `
-              <option value="${status}" ${order.order_status === status ? 'selected' : ''}>
-                ${status.charAt(0).toUpperCase() + status.slice(1)}
-              </option>
-            `).join('')}
-          </select>
-
-          <button type="button" data-action="update-order" data-id="${escapeHTML(order.id)}">
-            Update order status
-          </button>
-        </div>
-      </article>
-    `;
-  }).join('');
+  renderQueue(
+    orderHistory,
+    filteredHistory,
+    'history',
+    '#history-count'
+  );
 }
 
 async function loadOrders() {
-  ordersList.innerHTML = '<p>Loading orders...</p>';
+  paymentQueue.innerHTML = '<p>Loading orders...</p>';
+  fulfilmentQueue.innerHTML = '<p>Loading orders...</p>';
+  orderHistory.innerHTML = '<p>Loading orders...</p>';
+
   showMessage('Refreshing orders...');
 
   try {
     const result = await adminRequest({ action: 'list-orders' });
 
     currentOrders = result.orders || [];
+
+    // Keep the newest orders at the top.
+    currentOrders.sort(
+      (a, b) => new Date(b.created_at) - new Date(a.created_at)
+    );
+
     updateStatistics(currentOrders);
     renderOrders();
 
     showMessage('Orders loaded successfully.');
   } catch (error) {
-    ordersList.innerHTML = '<p>Unable to load orders.</p>';
+    paymentQueue.innerHTML = '<p>Unable to load orders.</p>';
+    fulfilmentQueue.innerHTML = '<p>Unable to load orders.</p>';
+    orderHistory.innerHTML = '<p>Unable to load orders.</p>';
+
     showMessage(error.message, true);
   }
 }
 
-async function updatePayment(orderId, status) {
-  let rejectionNote = '';
-
-  if (status === 'rejected') {
-    rejectionNote = prompt('Enter the reason for rejecting this payment:') || '';
-
-    if (!rejectionNote.trim()) {
-      showMessage('A rejection reason is required.', true);
-      return;
-    }
-  }
-
-  const confirmed = confirm(
-    status === 'confirmed'
-      ? 'Confirm that this payment has been received?'
-      : 'Reject this payment evidence?'
-  );
-
-  if (!confirmed) return;
-
+async function updatePayment(orderId, status, rejectionNote = '') {
   try {
     showMessage('Updating payment...');
 
@@ -227,8 +464,15 @@ async function updatePayment(orderId, status) {
       rejectionNote
     });
 
+    openPanel = null;
+
     await loadOrders();
-    showMessage('Payment updated successfully.');
+
+    showMessage(
+      status === 'confirmed'
+        ? 'Payment confirmed successfully.'
+        : 'Payment rejected successfully.'
+    );
   } catch (error) {
     showMessage(error.message, true);
   }
@@ -251,25 +495,87 @@ async function updateOrderStatus(orderId) {
     });
 
     await loadOrders();
+
     showMessage('Order status updated successfully.');
   } catch (error) {
     showMessage(error.message, true);
   }
 }
 
-ordersList.addEventListener('click', event => {
+// Handle all order action buttons.
+document.addEventListener('click', event => {
   const button = event.target.closest('button[data-action]');
+
   if (!button) return;
 
   const { action, id } = button.dataset;
 
-  if (action === 'confirm') updatePayment(id, 'confirmed');
-  if (action === 'reject') updatePayment(id, 'rejected');
-  if (action === 'update-order') updateOrderStatus(id);
+  if (action === 'confirm' || action === 'reject') {
+    openPanel = {
+      orderId: id,
+      type: action
+    };
+
+    renderOrders();
+    return;
+  }
+
+  if (action === 'cancel-panel') {
+    openPanel = null;
+    renderOrders();
+    return;
+  }
+
+  if (action === 'confirm-submit') {
+    updatePayment(id, 'confirmed');
+    return;
+  }
+
+  if (action === 'reject-submit') {
+    const textarea = document.querySelector(
+      `[data-rejection-note="${CSS.escape(id)}"]`
+    );
+
+    const rejectionNote = textarea?.value.trim() || '';
+
+    if (!rejectionNote) {
+      showMessage('A rejection reason is required.', true);
+      textarea?.focus();
+      return;
+    }
+
+    updatePayment(id, 'rejected', rejectionNote);
+    return;
+  }
+
+  if (action === 'update-order') {
+    updateOrderStatus(id);
+  }
+});
+
+// Search and filter events.
+[
+  '#payment-search',
+  '#payment-date',
+  '#payment-filter',
+  '#fulfilment-search',
+  '#fulfilment-date',
+  '#fulfilment-status-filter',
+  '#history-search',
+  '#history-date',
+  '#history-status-filter'
+].forEach(selector => {
+  const element = $(selector);
+
+  element.addEventListener(
+    element.tagName === 'INPUT' && element.type === 'search'
+      ? 'input'
+      : 'change',
+    renderOrders
+  );
 });
 
 $('#refresh-orders').addEventListener('click', loadOrders);
-$('#order-filter').addEventListener('change', renderOrders);
 
 $('#admin-signout').addEventListener('click', async () => {
   const { error } = await adminClient.auth.signOut();
@@ -290,7 +596,8 @@ async function initialiseAdmin() {
     return;
   }
 
-  $('#admin-user-email').textContent = data.session.user.email || '';
+  $('#admin-user-email').textContent =
+    data.session.user.email || '';
 
   await loadOrders();
 }

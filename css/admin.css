@@ -8,6 +8,14 @@
   --pist: #dcebd0;
   --line: #f0d7e0;
   --mut: #7b6475;
+
+  --green-bg: #e8f3e5;
+  --green-text: #356b37;
+  --red-bg: #fcebea;
+  --red-text: #a52c2c;
+  --amber-bg: #fff3d6;
+  --amber-text: #87600b;
+
   background: var(--bg);
   color: var(--ink);
 }
@@ -124,6 +132,7 @@
 
 .admin-orders-section {
   padding: 24px;
+  margin-bottom: 24px;
   background: #fff;
   border: 1px solid var(--line);
   border-radius: 18px;
@@ -136,11 +145,49 @@
 .admin-orders-heading h2 {
   font-family: Fraunces, Georgia, serif;
   font-size: 2rem;
-  margin: 0;
+  margin: 0 0 6px;
 }
 
-.admin-orders-heading select {
-  max-width: 230px;
+.admin-orders-heading p:not(.admin-eyebrow) {
+  color: var(--mut);
+  margin: 6px 0;
+}
+
+.admin-orders-heading > strong {
+  white-space: nowrap;
+  padding: 7px 13px;
+  border-radius: 99px;
+  background: var(--blush);
+  color: var(--rose2);
+  font-size: .85rem;
+}
+
+.admin-filters {
+  display: grid;
+  grid-template-columns: minmax(220px, 2fr) minmax(150px, 1fr) minmax(180px, 1fr);
+  gap: 12px;
+  margin-bottom: 18px;
+}
+
+.admin-filters input,
+.admin-filters select,
+.admin-order-actions select {
+  width: 100%;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1.5px solid var(--line);
+  border-radius: 10px;
+  background: #fff;
+  color: var(--ink);
+  font: inherit;
+}
+
+.admin-filters input:focus,
+.admin-filters select:focus,
+.admin-order-actions select:focus,
+.admin-rejection-note:focus {
+  outline: 2px solid rgba(200, 36, 95, .2);
+  border-color: var(--rose);
 }
 
 .admin-order {
@@ -176,10 +223,55 @@
   display: inline-block;
   padding: 6px 12px;
   border-radius: 99px;
-  background: var(--blush);
-  color: var(--rose2);
   font-size: .82rem;
   font-weight: 700;
+  text-transform: capitalize;
+}
+
+.admin-status-awaiting,
+.admin-status-awaiting-payment {
+  background: var(--amber-bg);
+  color: var(--amber-text);
+}
+
+.admin-status-submitted {
+  background: var(--blush);
+  color: var(--rose2);
+}
+
+.admin-status-confirmed {
+  background: var(--green-bg);
+  color: var(--green-text);
+}
+
+.admin-status-rejected {
+  background: var(--red-bg);
+  color: var(--red-text);
+}
+
+.admin-status-pending {
+  background: var(--blush);
+  color: var(--rose2);
+}
+
+.admin-status-processing {
+  background: #f0eafa;
+  color: #69468a;
+}
+
+.admin-status-dispatched {
+  background: #e7effb;
+  color: #315d91;
+}
+
+.admin-status-delivered {
+  background: var(--green-bg);
+  color: var(--green-text);
+}
+
+.admin-status-cancelled {
+  background: #f1eeee;
+  color: #625858;
 }
 
 .admin-order-actions {
@@ -191,7 +283,8 @@
 }
 
 .admin-order-actions button,
-.admin-order-actions a {
+.admin-order-actions a,
+.admin-panel-actions button {
   display: inline-block;
   padding: 8px 17px;
   border: 1.5px solid var(--rose);
@@ -204,11 +297,13 @@
 }
 
 .admin-order-actions button:hover,
-.admin-order-actions a:hover {
+.admin-order-actions a:hover,
+.admin-panel-actions button:hover {
   background: var(--blush);
 }
 
-.admin-order-actions button:disabled {
+.admin-order-actions button:disabled,
+.admin-panel-actions button:disabled {
   opacity: .5;
   cursor: not-allowed;
 }
@@ -218,14 +313,65 @@
   min-width: 145px;
 }
 
+.admin-order-actions button[data-action="confirm"],
+.admin-panel-actions button[data-action="confirm-submit"] {
+  background: var(--green-bg);
+  color: var(--green-text);
+  border-color: #c7dfc1;
+}
+
+.admin-order-actions button[data-action="reject"],
+.admin-panel-actions button[data-action="reject-submit"] {
+  background: var(--red-bg);
+  color: var(--red-text);
+  border-color: #edc7c4;
+}
+
+.admin-action-panel {
+  margin-top: 16px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--bg);
+}
+
+.admin-action-panel h4 {
+  margin: 0 0 10px;
+  color: var(--ink);
+}
+
+.admin-action-panel p {
+  color: var(--mut);
+}
+
 .admin-rejection-note {
+  display: block;
   width: 100%;
-  max-width: 420px;
-  min-height: 70px;
-  padding: 10px;
+  max-width: 500px;
+  min-height: 90px;
+  padding: 11px;
   border: 1.5px solid var(--line);
   border-radius: 12px;
   font: inherit;
+  resize: vertical;
+}
+
+.admin-panel-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.admin-panel-actions button[data-action="cancel-panel"] {
+  border-color: var(--line);
+  color: var(--mut);
+}
+
+.admin-empty {
+  padding: 24px 0;
+  color: var(--mut);
+  text-align: center;
 }
 
 @media (max-width: 800px) {
@@ -239,8 +385,12 @@
     flex-direction: column;
   }
 
-  .admin-orders-heading select {
-    max-width: none;
+  .admin-filters {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .admin-filters input[type="search"] {
+    grid-column: 1 / -1;
   }
 }
 
@@ -289,6 +439,18 @@
     padding: 16px;
   }
 
+  .admin-orders-heading h2 {
+    font-size: 1.65rem;
+  }
+
+  .admin-filters {
+    grid-template-columns: 1fr;
+  }
+
+  .admin-filters input[type="search"] {
+    grid-column: auto;
+  }
+
   .admin-order-actions {
     align-items: stretch;
     flex-direction: column;
@@ -299,5 +461,13 @@
   .admin-order-actions select {
     width: 100%;
     text-align: center;
+  }
+
+  .admin-panel-actions {
+    flex-direction: column;
+  }
+
+  .admin-panel-actions button {
+    width: 100%;
   }
 }

@@ -5,7 +5,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Admin Dashboard | Treats By Rii</title>
-  <link rel="icon" type="image/png" href="images/favicon.ico">
+  <link rel="icon" type="image/png" href="images/favicon.png">
 
   <link rel="stylesheet" href="css/style.css">
   <link rel="stylesheet" href="css/admin.css">
@@ -63,21 +63,122 @@
     </section>
 
     <section class="admin-orders-section">
-      <div class="admin-orders-heading">
-        <h2>Customer orders</h2>
 
-        <select id="order-filter">
-          <option value="all">All orders</option>
+      <div class="admin-orders-heading">
+        <div>
+          <p class="admin-eyebrow">STAGE 1</p>
+          <h2>Payment confirmation</h2>
+          <p>Review submitted payment evidence and confirm or reject payments.</p>
+        </div>
+
+        <strong id="payment-queue-count">0 orders</strong>
+      </div>
+
+      <div class="admin-filters">
+        <input
+          type="search"
+          id="payment-search"
+          placeholder="Search customer name or order reference"
+          aria-label="Search payment orders"
+        >
+
+        <input
+          type="date"
+          id="payment-date"
+          aria-label="Filter payment orders by date"
+        >
+
+        <select id="payment-filter" aria-label="Filter by payment status">
+          <option value="all">All payment statuses</option>
           <option value="awaiting_payment">Awaiting payment</option>
           <option value="submitted">Payment submitted</option>
-          <option value="confirmed">Payment confirmed</option>
-          <option value="rejected">Payment rejected</option>
         </select>
       </div>
 
-      <div id="orders-list">
-        <p>Loading orders...</p>
+      <div id="payment-queue">
+        <p>Loading payment queue...</p>
       </div>
+
+    </section>
+
+    <section class="admin-orders-section">
+
+      <div class="admin-orders-heading">
+        <div>
+          <p class="admin-eyebrow">STAGE 2</p>
+          <h2>Order fulfilment</h2>
+          <p>Manage orders whose payments have been confirmed.</p>
+        </div>
+
+        <strong id="fulfilment-queue-count">0 orders</strong>
+      </div>
+
+      <div class="admin-filters">
+        <input
+          type="search"
+          id="fulfilment-search"
+          placeholder="Search customer name or order reference"
+          aria-label="Search fulfilment orders"
+        >
+
+        <input
+          type="date"
+          id="fulfilment-date"
+          aria-label="Filter fulfilment orders by date"
+        >
+
+        <select id="fulfilment-status-filter" aria-label="Filter by order status">
+          <option value="all">All order statuses</option>
+          <option value="pending">Pending</option>
+          <option value="processing">Processing</option>
+          <option value="dispatched">Dispatched</option>
+        </select>
+      </div>
+
+      <div id="fulfilment-queue">
+        <p>Loading fulfilment queue...</p>
+      </div>
+
+    </section>
+
+    <section class="admin-orders-section">
+
+      <div class="admin-orders-heading">
+        <div>
+          <p class="admin-eyebrow">RECORDS</p>
+          <h2>Order history</h2>
+          <p>Previously rejected, delivered and cancelled orders.</p>
+        </div>
+
+        <strong id="history-count">0 orders</strong>
+      </div>
+
+      <div class="admin-filters">
+        <input
+          type="search"
+          id="history-search"
+          placeholder="Search customer name or order reference"
+          aria-label="Search order history"
+        >
+
+        <input
+          type="date"
+          id="history-date"
+          aria-label="Filter order history by date"
+        >
+
+        <select id="history-status-filter" aria-label="Filter order history">
+          <option value="all">All history</option>
+          <option value="rejected">Payment rejected</option>
+          <option value="delivered">Delivered</option>
+          <option value="cancelled">Cancelled</option>
+        </select>
+      </div>
+
+      <div id="order-history">
+        <p>Order history will appear here.</p>
+      </div>
+
     </section>
 
   </main>
