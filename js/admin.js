@@ -15,11 +15,29 @@ const orderHistory = $('#order-history');
 
 let currentOrders = [];
 let openPanel = null;
+let loadingOrders = false;
+let refreshQueued = false;
+
+/* ---------- Messages ---------- */
 
 function showMessage(text, isError = false) {
+  if (!isError) {
+    message.textContent = '';
+    message.style.display = 'none';
+    return;
+  }
+
   message.textContent = text;
-  message.style.color = isError ? '#b42318' : 'inherit';
+  message.style.color = '#b42318';
+  message.style.display = 'block';
 }
+
+function clearMessage() {
+  message.textContent = '';
+  message.style.display = 'none';
+}
+
+/* ---------- Formatting ---------- */
 
 function escapeHTML(value) {
   return String(value ?? '').replace(/[&<>"']/g, char => ({
@@ -47,8 +65,7 @@ function formatDate(date) {
 }
 
 function statusLabel(status) {
-  return String(status || '')
-    .replaceAll('_', ' ');
+  return String(status || '').replaceAll('_', ' ');
 }
 
 function statusClass(status) {
@@ -62,6 +79,8 @@ function statusBadge(status) {
     </span>
   `;
 }
+
+/* ---------- Authentication and API ---------- */
 
 async function getAccessToken() {
   const { data, error } = await adminClient.auth.getSession();
@@ -96,6 +115,8 @@ async function adminRequest(payload) {
   return result;
 }
 
+/* ---------- Statistics ---------- */
+
 function updateStatistics(orders) {
   $('#total-orders').textContent = orders.length;
 
@@ -112,9 +133,7 @@ function updateStatistics(orders) {
   ).length;
 }
 
-function getCustomerName(order) {
-  return order.customer?.name || '';
-}
+/* ---------- Global filtering ---------- */
 
 function matchesSearch(order, search) {
   if (!search.trim()) return true;
@@ -124,8 +143,11 @@ function matchesSearch(order, search) {
   const searchableText = [
     customer.name,
     customer.email,
+    customer.phone,
     order.order_ref,
-    order.id
+    order.id,
+    order.payment_status,
+    order.order_status
   ].join(' ').toLowerCase();
 
   return searchableText.includes(search.trim().toLowerCase());
@@ -134,89 +156,86 @@ function matchesSearch(order, search) {
 function matchesDate(order, date) {
   if (!date) return true;
 
-  const orderDate = new Date(order.created_at)
-    .toLocaleDateString('en-CA');
+  const orderDate = new Date(order.created_at);
 
-  return orderDate === date;
+  const year = orderDate.getFullYear();
+  const month = String(orderDate.getMonth() + 1).padStart(2, '0');
+  const day = String(orderDate.getDate()).padStart(2, '0');
+
+  return `${year}-${month}-${day}` === date;
 }
 
-function filterOrders(orders, searchId, dateId, statusId, statusField) {
-  const search = $(searchId).value;
-  const date = $(dateId).value;
-  const status = $(statusId).value;
+function matchesStatus(order, status) {
+  if (status === 'all') return true;
 
-  return orders.filter(order => {
-    const matchesStatus = status === 'all' ||
-      order[statusField] === status;
+  const paymentStatuses = [
+    'awaiting_payment',
+    'submitted',
+    'confirmed',
+    'rejected'
+  ];
 
-    return (
-      matchesSearch(order, search) &&
-      matchesDate(order, date) &&
-      matchesStatus
-    );
-  });
+  if (paymentStatuses.includes(status)) {
+    return order.payment_status === status;
+  }
+
+  return order.order_status === status;
 }
+
+function filterOrders(orders) {
+  const search = $('#global-search').value;
+  const date = $('#global-date').value;
+  const status = $('#global-status-filter').value;
+
+  return orders.filter(order =>
+    matchesSearch(order, search) &&
+    matchesDate(order, date) &&
+    matchesStatus(order, status)
+  );
+}
+
+/* ---------- Rejection panel ---------- */
 
 function renderActionPanel(order) {
   if (!openPanel || openPanel.orderId !== order.id) {
     return '';
   }
 
-  if (openPanel.type === 'confirm') {
-    return `
-      <div class="admin-action-panel">
-        <h4>Confirm payment</h4>
-        <p>
-          Please ensure that the payment has actually been received
-          before confirming this order.
-        </p>
-
-        <div class="admin-panel-actions">
-          <button type="button"
-            data-action="confirm-submit"
-            data-id="${escapeHTML(order.id)}">
-            Yes, confirm payment
-          </button>
-
-          <button type="button" data-action="cancel-panel">
-            Cancel
-          </button>
-        </div>
-      </div>
-    `;
+  if (openPanel.type !== 'reject') {
+    return '';
   }
 
-  if (openPanel.type === 'reject') {
-    return `
-      <div class="admin-action-panel">
-        <h4>Reject payment</h4>
-        <p>Please provide a reason for rejecting this payment.</p>
+  return `
+    <div class="admin-action-panel">
+      <h4>Reject payment</h4>
+      <p>Please provide a reason for rejecting this payment.</p>
 
-        <textarea
-          class="admin-rejection-note"
-          data-rejection-note="${escapeHTML(order.id)}"
-          maxlength="1000"
-          placeholder="Enter the rejection reason..."
-          required
-        ></textarea>
+      <textarea
+        class="admin-rejection-note"
+        data-rejection-note="${escapeHTML(order.id)}"
+        maxlength="1000"
+        placeholder="Enter the rejection reason..."
+        required
+      ></textarea>
 
-        <div class="admin-panel-actions">
-          <button type="button"
-            data-action="reject-submit"
-            data-id="${escapeHTML(order.id)}">
-            Submit rejection
-          </button>
+      <div class="admin-panel-actions">
+        <button
+          type="button"
+          data-action="reject-submit"
+          data-id="${escapeHTML(order.id)}"
+        >
+          Submit rejection
+        </button>
 
-          <button type="button" data-action="cancel-panel">
-            Cancel
-          </button>
-        </div>
+        <button type="button" data-action="cancel-panel">
+          Cancel
+        </button>
       </div>
-    `;
-  }
-
-  return '';
+    </div>
+  `;
 }
+
+/* ---------- Order cards ---------- */
 
 function renderOrderCard(order, stage) {
   const customer = order.customer || {};
@@ -232,10 +251,10 @@ function renderOrderCard(order, stage) {
   const receiptHTML = order.receipt_url &&
     /^https:\/\//i.test(order.receipt_url)
     ? `<a href="${escapeHTML(order.receipt_url)}"
-        target="_blank"
-        rel="noopener noreferrer">
-        View payment receipt
-      </a>`
+         target="_blank"
+         rel="noopener noreferrer">
+         View payment receipt
+       </a>`
     : '<span>No receipt uploaded</span>';
 
   let actions = '';
@@ -243,15 +262,19 @@ function renderOrderCard(order, stage) {
   if (stage === 'payment' && order.payment_status === 'submitted') {
     actions = `
       <div class="admin-order-actions">
-        <button type="button"
+        <button
+          type="button"
           data-action="confirm"
-          data-id="${escapeHTML(order.id)}">
+          data-id="${escapeHTML(order.id)}"
+        >
           Confirm payment
         </button>
 
-        <button type="button"
+        <button
+          type="button"
           data-action="reject"
-          data-id="${escapeHTML(order.id)}">
+          data-id="${escapeHTML(order.id)}"
+        >
           Reject payment
         </button>
       </div>
@@ -265,8 +288,8 @@ function renderOrderCard(order, stage) {
       <div class="admin-order-actions">
         <select
           data-order-status="${escapeHTML(order.id)}"
-          aria-label="Update order status">
-
+          aria-label="Update order status"
+        >
           ${['pending', 'processing', 'dispatched', 'delivered', 'cancelled'].map(status => `
             <option value="${status}"
               ${order.order_status === status ? 'selected' : ''}>
@@ -275,9 +298,11 @@ function renderOrderCard(order, stage) {
           `).join('')}
         </select>
 
-        <button type="button"
+        <button
+          type="button"
           data-action="update-order"
-          data-id="${escapeHTML(order.id)}">
+          data-id="${escapeHTML(order.id)}"
+        >
           Update order status
         </button>
       </div>
@@ -334,9 +359,10 @@ function renderOrderCard(order, stage) {
   `;
 }
 
+/* ---------- Render queues ---------- */
+
 function renderQueue(container, orders, stage, countElement) {
-  $(countElement).textContent =
-    `${orders.length} ${orders.length === 1 ? 'order' : 'orders'}`;
+  $(countElement).textContent = orders.length;
 
   if (!orders.length) {
     container.innerHTML = '<p class="admin-empty">No orders found.</p>';
@@ -366,97 +392,109 @@ function renderOrders() {
     )
   );
 
-  const filteredPayments = filterOrders(
-    paymentOrders,
-    '#payment-search',
-    '#payment-date',
-    '#payment-filter',
-    'payment_status'
-  );
-
-  const filteredFulfilment = filterOrders(
-    fulfilmentOrders,
-    '#fulfilment-search',
-    '#fulfilment-date',
-    '#fulfilment-status-filter',
-    'order_status'
-  );
-
-  const historySearch = $('#history-search').value;
-const historyDate = $('#history-date').value;
-const historyStatus = $('#history-status-filter').value;
-
-const filteredHistory = historyOrders.filter(order => {
-  const matchesStatus = historyStatus === 'all' ||
-    (
-      historyStatus === 'rejected'
-        ? order.payment_status === 'rejected'
-        : order.order_status === historyStatus
-    );
-
-  return (
-    matchesSearch(order, historySearch) &&
-    matchesDate(order, historyDate) &&
-    matchesStatus
-  );
-});
-
   renderQueue(
     paymentQueue,
-    filteredPayments,
+    filterOrders(paymentOrders),
     'payment',
     '#payment-queue-count'
   );
 
   renderQueue(
     fulfilmentQueue,
-    filteredFulfilment,
+    filterOrders(fulfilmentOrders),
     'fulfilment',
     '#fulfilment-queue-count'
   );
 
   renderQueue(
     orderHistory,
-    filteredHistory,
+    filterOrders(historyOrders),
     'history',
     '#history-count'
   );
 }
 
-async function loadOrders() {
-  paymentQueue.innerHTML = '<p>Loading orders...</p>';
-  fulfilmentQueue.innerHTML = '<p>Loading orders...</p>';
-  orderHistory.innerHTML = '<p>Loading orders...</p>';
+/* ---------- Navigation tabs ---------- */
 
-  showMessage('Refreshing orders...');
+function switchView(view) {
+  const views = {
+    payment: $('#payment-view'),
+    fulfilment: $('#fulfilment-view'),
+    history: $('#history-view')
+  };
+
+  if (!views[view]) return;
+
+  Object.entries(views).forEach(([name, element]) => {
+    element.hidden = name !== view;
+  });
+
+  document.querySelectorAll('.admin-tab').forEach(tab => {
+    const active = tab.dataset.view === view;
+
+    tab.classList.toggle('active', active);
+    tab.setAttribute('aria-pressed', String(active));
+  });
+}
+
+document.querySelectorAll('.admin-tab').forEach(tab => {
+  tab.addEventListener('click', () => {
+    switchView(tab.dataset.view);
+  });
+});
+
+/* ---------- Load and refresh orders ---------- */
+
+async function loadOrders({ silent = false } = {}) {
+  if (loadingOrders) {
+    refreshQueued = true;
+    return;
+  }
+
+  loadingOrders = true;
+
+  if (!silent && currentOrders.length === 0) {
+    paymentQueue.innerHTML = '<p>Loading orders...</p>';
+    fulfilmentQueue.innerHTML = '<p>Loading orders...</p>';
+    orderHistory.innerHTML = '<p>Loading orders...</p>';
+  }
 
   try {
     const result = await adminRequest({ action: 'list-orders' });
 
     currentOrders = result.orders || [];
 
-    // Keep the newest orders at the top.
     currentOrders.sort(
       (a, b) => new Date(b.created_at) - new Date(a.created_at)
     );
 
     updateStatistics(currentOrders);
     renderOrders();
+    clearMessage();
 
-    showMessage('Orders loaded successfully.');
   } catch (error) {
-    paymentQueue.innerHTML = '<p>Unable to load orders.</p>';
-    fulfilmentQueue.innerHTML = '<p>Unable to load orders.</p>';
-    orderHistory.innerHTML = '<p>Unable to load orders.</p>';
-
     showMessage(error.message, true);
+
+    if (currentOrders.length === 0) {
+      paymentQueue.innerHTML = '<p>Unable to load orders.</p>';
+      fulfilmentQueue.innerHTML = '<p>Unable to load orders.</p>';
+      orderHistory.innerHTML = '<p>Unable to load orders.</p>';
+    }
+
+  } finally {
+    loadingOrders = false;
+
+    if (refreshQueued) {
+      refreshQueued = false;
+      loadOrders({ silent: true });
+    }
   }
 }
 
+/* ---------- Update payment ---------- */
+
 async function updatePayment(orderId, status, rejectionNote = '') {
   try {
-    showMessage('Updating payment...');
-
     await adminRequest({
       action: 'update-payment',
       orderId,
@@ -465,18 +503,14 @@ async function updatePayment(orderId, status, rejectionNote = '') {
     });
 
     openPanel = null;
-
     await loadOrders();
 
-    showMessage(
-      status === 'confirmed'
-        ? 'Payment confirmed successfully.'
-        : 'Payment rejected successfully.'
-    );
   } catch (error) {
     showMessage(error.message, true);
   }
 }
+
+/* ---------- Update fulfilment ---------- */
 
 async function updateOrderStatus(orderId) {
   const select = document.querySelector(
@@ -486,8 +520,6 @@ async function updateOrderStatus(orderId) {
   if (!select) return;
 
   try {
-    showMessage('Updating order status...');
-
     await adminRequest({
       action: 'update-order',
       orderId,
@@ -496,13 +528,13 @@ async function updateOrderStatus(orderId) {
 
     await loadOrders();
 
-    showMessage('Order status updated successfully.');
   } catch (error) {
     showMessage(error.message, true);
   }
 }
 
-// Handle all order action buttons.
+/* ---------- Order action buttons ---------- */
+
 document.addEventListener('click', event => {
   const button = event.target.closest('button[data-action]');
 
@@ -510,10 +542,15 @@ document.addEventListener('click', event => {
 
   const { action, id } = button.dataset;
 
-  if (action === 'confirm' || action === 'reject') {
+  if (action === 'confirm') {
+    updatePayment(id, 'confirmed');
+    return;
+  }
+
+  if (action === 'reject') {
     openPanel = {
       orderId: id,
-      type: action
+      type: 'reject'
     };
 
     renderOrders();
@@ -523,11 +560,6 @@ document.addEventListener('click', event => {
   if (action === 'cancel-panel') {
     openPanel = null;
     renderOrders();
-    return;
-  }
-
-  if (action === 'confirm-submit') {
-    updatePayment(id, 'confirmed');
     return;
   }
 
@@ -553,29 +585,28 @@ document.addEventListener('click', event => {
   }
 });
 
-// Search and filter events.
+/* ---------- Global filter events ---------- */
+
 [
-  '#payment-search',
-  '#payment-date',
-  '#payment-filter',
-  '#fulfilment-search',
-  '#fulfilment-date',
-  '#fulfilment-status-filter',
-  '#history-search',
-  '#history-date',
-  '#history-status-filter'
+  '#global-search',
+  '#global-date',
+  '#global-status-filter'
 ].forEach(selector => {
   const element = $(selector);
 
   element.addEventListener(
-    element.tagName === 'INPUT' && element.type === 'search'
-      ? 'input'
-      : 'change',
+    element.type === 'search' ? 'input' : 'change',
     renderOrders
   );
 });
 
-$('#refresh-orders').addEventListener('click', loadOrders);
+/* ---------- Manual refresh ---------- */
+
+$('#refresh-orders').addEventListener('click', () => {
+  loadOrders();
+});
+
+/* ---------- Sign out ---------- */
 
 $('#admin-signout').addEventListener('click', async () => {
   const { error } = await adminClient.auth.signOut();
@@ -588,6 +619,8 @@ $('#admin-signout').addEventListener('click', async () => {
   window.location.href = 'index.html';
 });
 
+/* ---------- Initialise dashboard ---------- */
+
 async function initialiseAdmin() {
   const { data, error } = await adminClient.auth.getSession();
 
@@ -599,7 +632,14 @@ async function initialiseAdmin() {
   $('#admin-user-email').textContent =
     data.session.user.email || '';
 
+  switchView('payment');
+
   await loadOrders();
+
+  // Automatically refresh orders every 60 seconds.
+  window.setInterval(() => {
+    loadOrders({ silent: true });
+  }, 60000);
 }
 
 adminClient.auth.onAuthStateChange((event, session) => {

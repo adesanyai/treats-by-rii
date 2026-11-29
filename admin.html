@@ -38,7 +38,11 @@
       <button id="refresh-orders" type="button">Refresh orders</button>
     </section>
 
-    <p id="admin-message" role="status" aria-live="polite"></p>
+    <p class="admin-instructions">
+      Review and confirm customer payments first. Confirmed orders move to
+      fulfilment, while rejected, delivered and cancelled orders are kept
+      in order history.
+    </p>
 
     <section class="admin-stats">
       <article class="admin-stat">
@@ -62,123 +66,105 @@
       </article>
     </section>
 
-    <section class="admin-orders-section">
+    <section class="admin-global-filters" aria-label="Search and filter orders">
+      <input
+        type="search"
+        id="global-search"
+        placeholder="Search by customer name, order ID or reference..."
+        aria-label="Search all orders"
+      >
 
-      <div class="admin-orders-heading">
+      <input
+        type="date"
+        id="global-date"
+        aria-label="Filter orders by date"
+      >
+
+      <select id="global-status-filter" aria-label="Filter orders by status">
+        <option value="all">All statuses</option>
+        <option value="awaiting_payment">Awaiting payment</option>
+        <option value="submitted">Payment submitted</option>
+        <option value="confirmed">Payment confirmed</option>
+        <option value="rejected">Payment rejected</option>
+        <option value="pending">Pending</option>
+        <option value="processing">Processing</option>
+        <option value="dispatched">Dispatched</option>
+        <option value="delivered">Delivered</option>
+        <option value="cancelled">Cancelled</option>
+      </select>
+    </section>
+
+    <p id="admin-message" role="status" aria-live="polite"></p>
+
+    <nav class="admin-tabs" aria-label="Order management sections">
+      <button
+        type="button"
+        class="admin-tab active"
+        data-view="payment"
+        aria-pressed="true"
+      >
+        Payment confirmation
+        <span id="payment-queue-count">0</span>
+      </button>
+
+      <button
+        type="button"
+        class="admin-tab"
+        data-view="fulfilment"
+        aria-pressed="false"
+      >
+        Order fulfilment
+        <span id="fulfilment-queue-count">0</span>
+      </button>
+
+      <button
+        type="button"
+        class="admin-tab"
+        data-view="history"
+        aria-pressed="false"
+      >
+        Order history
+        <span id="history-count">0</span>
+      </button>
+    </nav>
+
+    <section id="payment-view" class="admin-view">
+      <div class="admin-view-heading">
         <div>
-          <p class="admin-eyebrow">STAGE 1</p>
           <h2>Payment confirmation</h2>
           <p>Review submitted payment evidence and confirm or reject payments.</p>
         </div>
-
-        <strong id="payment-queue-count">0 orders</strong>
-      </div>
-
-      <div class="admin-filters">
-        <input
-          type="search"
-          id="payment-search"
-          placeholder="Search customer name or order reference"
-          aria-label="Search payment orders"
-        >
-
-        <input
-          type="date"
-          id="payment-date"
-          aria-label="Filter payment orders by date"
-        >
-
-        <select id="payment-filter" aria-label="Filter by payment status">
-          <option value="all">All payment statuses</option>
-          <option value="awaiting_payment">Awaiting payment</option>
-          <option value="submitted">Payment submitted</option>
-        </select>
       </div>
 
       <div id="payment-queue">
         <p>Loading payment queue...</p>
       </div>
-
     </section>
 
-    <section class="admin-orders-section">
-
-      <div class="admin-orders-heading">
+    <section id="fulfilment-view" class="admin-view" hidden>
+      <div class="admin-view-heading">
         <div>
-          <p class="admin-eyebrow">STAGE 2</p>
           <h2>Order fulfilment</h2>
           <p>Manage orders whose payments have been confirmed.</p>
         </div>
-
-        <strong id="fulfilment-queue-count">0 orders</strong>
-      </div>
-
-      <div class="admin-filters">
-        <input
-          type="search"
-          id="fulfilment-search"
-          placeholder="Search customer name or order reference"
-          aria-label="Search fulfilment orders"
-        >
-
-        <input
-          type="date"
-          id="fulfilment-date"
-          aria-label="Filter fulfilment orders by date"
-        >
-
-        <select id="fulfilment-status-filter" aria-label="Filter by order status">
-          <option value="all">All order statuses</option>
-          <option value="pending">Pending</option>
-          <option value="processing">Processing</option>
-          <option value="dispatched">Dispatched</option>
-        </select>
       </div>
 
       <div id="fulfilment-queue">
         <p>Loading fulfilment queue...</p>
       </div>
-
     </section>
 
-    <section class="admin-orders-section">
-
-      <div class="admin-orders-heading">
+    <section id="history-view" class="admin-view" hidden>
+      <div class="admin-view-heading">
         <div>
-          <p class="admin-eyebrow">RECORDS</p>
           <h2>Order history</h2>
-          <p>Previously rejected, delivered and cancelled orders.</p>
+          <p>View previously rejected, delivered and cancelled orders.</p>
         </div>
-
-        <strong id="history-count">0 orders</strong>
-      </div>
-
-      <div class="admin-filters">
-        <input
-          type="search"
-          id="history-search"
-          placeholder="Search customer name or order reference"
-          aria-label="Search order history"
-        >
-
-        <input
-          type="date"
-          id="history-date"
-          aria-label="Filter order history by date"
-        >
-
-        <select id="history-status-filter" aria-label="Filter order history">
-          <option value="all">All history</option>
-          <option value="rejected">Payment rejected</option>
-          <option value="delivered">Delivered</option>
-          <option value="cancelled">Cancelled</option>
-        </select>
       </div>
 
       <div id="order-history">
         <p>Order history will appear here.</p>
       </div>
-
     </section>
 
   </main>

@@ -14,19 +14,37 @@ function rows(el, edit) {
   el.innerHTML = cart.length ? cart.map(i => `<div class="ci"><div><b>${esc(i.name)}</b><small>${esc(i.variant)} · ${fmt(i.price)}</small></div>${edit ? `<div class="q"><button data-d="-1" data-k="${esc(i.key)}" aria-label="Less">−</button><span>${i.qty}</span><button data-d="1" data-k="${esc(i.key)}" aria-label="More">+</button></div><button class="rm" data-rm="${esc(i.key)}" aria-label="Remove">✕</button>` : `<span>×${i.qty}</span>`}</div>`).join('') : '<p class="muted">Your cart is empty.</p>';
 }
 function draw() {
-  $('#cnt').textContent = cart.reduce((s, i) => s + i.qty, 0);
-  rows($('#dItems'), true); $('#dTot').textContent = fmt(total());
-  if ($('#sum')) { rows($('#sum'), true); $('#sTot').textContent = fmt(total()); }
+  const count = cart.reduce((s, i) => s + i.qty, 0);
+
+  $('#cnt').textContent = count;
+  $('#floatingCartCount').textContent = count;
+
+  rows($('#dItems'), true);
+  $('#dTot').textContent = fmt(total());
+
+  if ($('#sum')) {
+    rows($('#sum'), true);
+    $('#sTot').textContent = fmt(total());
+  }
 }
 
 /* ---------- layout ---------- */
 $('#hdr').innerHTML = `<header><div class="wrap bar"><a class="logo" href="index.html">
   <img src="images/logo.png" alt="${esc(S.name)} logo">
   <span>${esc(S.name)}</span>
-</a><nav id="nav"><a href="index.html">Home</a><a href="index.html#shop">Menu</a><a href="about.html">About</a><a href="contact.html">Contact</a></nav><span id="userInitials" class="user-initials" hidden></span>
-<button class="btn ghost" id="acct">Sign in</button><button class="btn" id="cartBtn" aria-label="Open cart">Cart <span id="cnt">0</span></button><button id="burger" aria-label="Menu">☰</button></div></header>`;
+</a><nav id="nav"><a href="index.html">Home</a><a href="index.html#shop">Menu</a><a href="about.html">About</a><a href="contact.html">Contact</a><a href="admin.html" id="adminLink" hidden>Admin Dashboard</a></nav><button class="btn ghost account-button" id="acct">
+  <span id="acctLabel">Sign in</span>
+  <span id="userInitials" class="user-initials" hidden></span>
+</button><button class="btn" id="cartBtn" aria-label="Open cart">Cart <span id="cnt">0</span></button><button id="burger" aria-label="Menu">☰</button></div></header>`;
 $('#ftr').innerHTML = `<footer><div class="wrap"><b>${esc(S.name)}</b><span>${esc(S.address)} · ${esc(S.phone)}</span></div></footer>
-<div id="shade"></div><aside id="drawer"><div class="dh"><h3>Your cart</h3><button class="rm" data-close aria-label="Close">✕</button></div><div id="dItems" class="items"></div><div class="df"><div class="tot"><span>Total</span><b id="dTot"></b></div><a class="btn block" href="checkout.html">Checkout</a></div></aside>
+<div id="shade"></div><aside id="drawer"><div class="dh"><h3>Your cart</h3><button class="rm" data-close aria-label="Close">✕</button></div><div id="dItems" class="items"></div><div class="df"><div class="tot"><span>Total</span><b id="dTot"></b></div><a class="btn block" href="checkout.html">Checkout</a></div></aside><button
+  id="floatingCart"
+  class="floating-cart"
+  type="button"
+  aria-label="Open cart"
+>
+  Cart <span id="floatingCartCount">0</span>
+</button>
 <div class="modal" id="vm"><div class="box" id="vb"></div></div>
 
 <div class="modal" id="am">
@@ -53,7 +71,7 @@ const openCart = () => { $('#drawer').classList.add('open'); $('#shade').classLi
 document.addEventListener('click', e => {
   const t = e.target, g = s => t.closest(s);
   if (g('[data-close]') || t.classList.contains('modal') || t.id === 'shade') closeAll();
-  if (g('#cartBtn')) openCart();
+  if (g('#cartBtn') || g('#floatingCart')) openCart();
   if (g('#burger')) $('#nav').classList.toggle('open');
   const d = g('[data-d]'); if (d) { const i = cart.find(c => c.key === d.dataset.k); i.qty += +d.dataset.d; if (i.qty < 1) cart = cart.filter(c => c !== i); save(); }
   const r = g('[data-rm]'); if (r) { cart = cart.filter(c => c.key !== r.dataset.rm); save(); }
@@ -64,10 +82,35 @@ let user = null, mode = 'in';
 
 const amsg = m => $('#am-msg').textContent = m;
 
+async function updateAdminLink(currentUser) {
+  const link = $('#adminLink');
+
+  if (!link) return;
+
+  link.hidden = true;
+
+  if (!currentUser || !sb) return;
+
+  const { data, error } = await sb
+    .from('admin_users')
+    .select('role')
+    .eq('user_id', currentUser.id)
+    .maybeSingle();
+
+  // Ignore the result if the user has signed out or changed.
+  if (user?.id !== currentUser.id) return;
+
+  if (error) {
+    console.warn('Could not check admin access:', error);
+    return;
+  }
+
+  link.hidden = !data || !['owner', 'staff'].includes(data.role);
+}
 function setUser(u) {
   user = u || null;
 
-  $('#acct').textContent = user ? 'Sign out' : 'Sign in';
+  $('#acctLabel').textContent = user ? 'Sign out' : 'Sign in';
 
   const badge = $('#userInitials');
 
@@ -87,7 +130,7 @@ function setUser(u) {
     badge.hidden = true;
     badge.textContent = '';
   }
-
+  updateAdminLink(user);
   prefill();
 }
 
@@ -111,9 +154,20 @@ if (sb) {
   sb.auth.onAuthStateChange((_, s) => setUser(s?.user));
 }
 
-$('#acct').onclick = () => {
-  if (user) sb.auth.signOut();
-  else openM('am');
+$('#acct').onclick = async () => {
+  if (user) {
+    const { error } = await sb.auth.signOut();
+
+    if (error) {
+      console.error('Sign-out failed:', error);
+      return amsg('Could not sign out. Please try again.');
+    }
+
+    cart = [];
+    save();
+  } else {
+    openM('am');
+  }
 };
 
 $('#tg').onclick = e => {
@@ -201,6 +255,7 @@ if ($('#cf')) {
 
     const d = Object.fromEntries(new FormData(e.target));
     const uploadToken = makeUploadToken();
+
     const o = {
       id: 'VS-' + Date.now().toString(36).toUpperCase(),
       ...d,
@@ -239,7 +294,7 @@ if ($('#cf')) {
         const response = await fetch('/api/send-order', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(o)
+          body: JSON.stringify({ ...o, uploadToken })
         });
         if (!response.ok) console.warn('Order email notification failed:', response.status);
       } catch (mailError) {
@@ -266,10 +321,10 @@ if ($('#order')) {
   const uploadToken = sessionStorage.getItem('paymentUploadToken');
   const wa = o && `https://wa.me/${S.whatsapp}?text=${encodeURIComponent(`Hello ${S.name}, I have paid for order ${o.id} (${fmt(o.total)}). Here is my receipt.`)}`;
   $('#order').innerHTML = !o ? '<h1>No recent order</h1><a class="btn" href="index.html#shop">Browse the menu</a>' : `
-  <h1>Thank you, ${esc(o.name.split(' ')[0])}!</h1><p>Order <b>${esc(o.id)}</b> has been placed. Please make payment to the account details provided and upload your payment evidence below.</p> <p>Kindly note that your order will only be processed once your payment has been confirmed.</p>
+  <h1>Thank you, ${esc(o.name.split(' ')[0])}!</h1><p>Order <b>${esc(o.id)}</b> has been placed. Please make payment to the account details provided and upload your Evidence of payment  below.</p> <p>Kindly note that your order will only be processed once your payment has been confirmed.</p>
   <div class="two"><div class="sum"><h3>Order summary</h3>${o.items.map(i => `<div class="ci"><div><b>${esc(i.name)}</b><small>${esc(i.variant)}</small></div><span>${i.qty} × ${fmt(i.price)}</span></div>`).join('')}<div class="tot"><span>Total</span><b>${fmt(o.total)}</b></div><p class="muted">Delivering to: ${esc(o.address)}</p></div>
   <div class="sum pay"><h3>Make your payment</h3><p>Transfer <b>${fmt(o.total)}</b> to:</p><dl><dt>Bank</dt><dd>${esc(S.bank)}</dd><dt>Account name</dt><dd>${esc(S.accountName)}</dd><dt>Account number</dt><dd>${esc(S.accountNumber)} <button class="chip" id="cp">Copy</button></dd></dl>
-  <div class="proof-upload"><h3>Upload payment evidence</h3><p class="muted">Upload a clear screenshot or photo of your transfer receipt (JPG, PNG or WebP, maximum 5 MB).</p><form id="proofForm" class="form"><label>Choose receipt<input id="paymentProof" type="file" accept="image/jpeg,image/png,image/webp" required></label><button class="btn block" id="proofSubmit" type="submit">Submit payment evidence</button></form><p id="proofMessage" class="muted" role="status" aria-live="polite"></p></div>
+  <div class="proof-upload"><h3>Upload payment Receipt</h3><p class="muted">Upload a clear screenshot or photo of your transfer receipt (JPG, PNG or WebP, maximum 5 MB).</p><form id="proofForm" class="form"><label>Choose receipt<input id="paymentProof" type="file" accept="image/jpeg,image/png,image/webp" required></label><button class="btn block" id="proofSubmit" type="submit">Send payment receipt</button></form><p id="proofMessage" class="muted" role="status" aria-live="polite"></p></div>
   <p class="muted">Need help? You can also contact us on WhatsApp.</p><a class="btn wa block" href="${wa}" target="_blank" rel="noopener"><svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 005.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 00-3.48-8.413z"/></svg> Contact us on WhatsApp</a></div></div>`;
 
   const cp = $('#cp'); if (cp) cp.onclick = () => { navigator.clipboard?.writeText(S.accountNumber); cp.textContent = 'Copied'; };
