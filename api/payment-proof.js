@@ -99,7 +99,7 @@ module.exports = async (req, res) => {
         return res.status(400).json({ error: 'The uploaded file is not a valid JPG, PNG or WebP image under 5 MB.' });
       }
 
-      const { error: updateError } = await supabase
+      const { data: updatedOrder, error: updateError } = await supabase
         .from('orders')
         .update({
           payment_proof_path: path,
@@ -108,8 +108,18 @@ module.exports = async (req, res) => {
           payment_rejection_note: null
         })
         .eq('id', order.id)
-        .eq('payment_upload_token_hash', hashToken(token));
+        .eq('payment_upload_token_hash', hashToken(token))
+        .in('payment_status', ['awaiting_payment', 'rejected'])
+        .select('id')
+        .maybeSingle();
+
       if (updateError) throw updateError;
+
+      if (!updatedOrder) {
+        return res.status(409).json({
+          error: 'The payment status has changed. Refresh the order page before trying again.'
+        });
+      }
 
       return res.status(200).json({ ok: true, paymentStatus: 'submitted' });
     }

@@ -9,7 +9,30 @@ const hashUploadToken = async token => { const digest = await crypto.subtle.dige
 let cart = JSON.parse(localStorage.getItem('cart') || '[]');
 const total = () => cart.reduce((s, i) => s + i.price * i.qty, 0);
 const save = () => { localStorage.setItem('cart', JSON.stringify(cart)); draw(); };
-function add(p, v) { const key = p.id + '|' + v.name, i = cart.find(c => c.key === key); i ? i.qty++ : cart.push({ key, name: p.name, variant: v.name, price: v.price, qty: 1 }); save(); }
+function add(p, v) {
+  if (p.is_available === false) return false;
+
+  const key = p.id + '|' + v.name;
+  const i = cart.find(c => c.key === key);
+
+  if (i) {
+    i.qty++;
+  } else {
+    cart.push({
+      key,
+      name: p.name,
+      variant: v.name,
+      price: v.price,
+      qty: 1
+    });
+  }
+
+  save();
+  return true;
+}
+
+
+
 function rows(el, edit) {
   el.innerHTML = cart.length ? cart.map(i => `<div class="ci"><div><b>${esc(i.name)}</b><small>${esc(i.variant)} · ${fmt(i.price)}</small></div>${edit ? `<div class="q"><button data-d="-1" data-k="${esc(i.key)}" aria-label="Less">−</button><span>${i.qty}</span><button data-d="1" data-k="${esc(i.key)}" aria-label="More">+</button></div><button class="rm" data-rm="${esc(i.key)}" aria-label="Remove">✕</button>` : `<span>×${i.qty}</span>`}</div>`).join('') : '<p class="muted">Your cart is empty.</p>';
 }
@@ -64,13 +87,38 @@ $('#ftr').innerHTML = `<footer><div class="wrap"><b>${esc(S.name)}</b><span>${es
       <a href="#" id="tg">New here? Create an account</a>
     </p>
   </div>
+</div>
+
+<div class="modal" id="emptyCartModal">
+  <div class="box empty-cart-box" role="dialog" aria-modal="true" aria-labelledby="emptyCartTitle">
+    <button class="rm empty-cart-close" type="button" data-close aria-label="Close">✕</button>
+    <div class="empty-cart-icon">🛒</div>
+    <h2 id="emptyCartTitle">Your cart is empty</h2>
+    <p>Please add some items to your cart before proceeding to checkout.</p>
+    <a href="index.html#shop" class="btn block">Go to Menu</a>
+  </div>
 </div>`;
 const openM = id => { $('#' + id).classList.add('open'); document.body.classList.add('lock'); };
 const closeAll = () => { document.querySelectorAll('.open').forEach(e => e.classList.remove('open')); document.body.classList.remove('lock'); };
 const openCart = () => { $('#drawer').classList.add('open'); $('#shade').classList.add('open'); };
+const showEmptyCartModal = () => {
+  closeAll();
+  openM('emptyCartModal');
+};
 document.addEventListener('click', e => {
   const t = e.target, g = s => t.closest(s);
+  const checkoutLink = g('a[href="checkout.html"]');
+
+ if (checkoutLink && !cart.length) {
+  e.preventDefault();
+  showEmptyCartModal();
+  return;
+  }
   if (g('[data-close]') || t.classList.contains('modal') || t.id === 'shade') closeAll();
+
+  if (g('#emptyCartModal a')) {
+    closeAll();
+  }
   if (g('#cartBtn') || g('#floatingCart')) openCart();
   if (g('#burger')) $('#nav').classList.toggle('open');
   const d = g('[data-d]'); if (d) { const i = cart.find(c => c.key === d.dataset.k); i.qty += +d.dataset.d; if (i.qty < 1) cart = cart.filter(c => c !== i); save(); }
@@ -150,8 +198,70 @@ function prefill() {
 }
 
 if (sb) {
-  sb.auth.getSession().then(({ data }) => setUser(data.session?.user));
-  sb.auth.onAuthStateChange((_, s) => setUser(s?.user));
+  sb.auth.getSession().then(({ data }) => {
+    setUser(data.session?.user);
+  });
+
+  sb.auth.onAuthStateChange((event, session) => {
+    setUser(session?.user);
+
+    if (event === 'SIGNED_IN') {
+      closeAll();
+    }
+  });
+}
+
+// Detect expired or previously used authentication links.
+const searchParams = new URLSearchParams(location.search);
+const hashParams = new URLSearchParams(location.hash.replace(/^#/, ''));
+
+const authErrorCode =
+  searchParams.get('error_code') ||
+  hashParams.get('error_code') ||
+  '';
+
+const authErrorDescription =
+  searchParams.get('error_description') ||
+  hashParams.get('error_description') ||
+  '';
+
+const expiredAuthLink =
+  authErrorCode === 'otp_expired' ||
+  /expired|email link is invalid/i.test(authErrorDescription);
+
+if (expiredAuthLink) {
+  mode = 'in';
+
+  $('#at').textContent = 'Sign in';
+  $('#as').textContent = 'Send sign-in link';
+  $('#as').disabled = false;
+  $('#tg').textContent = 'New here? Create an account';
+
+  amsg(
+    'This link has expired or has already been used. Please sign in again to request a new link.'
+  );
+
+  openM('am');
+
+  // Remove expired-link error parameters from the address bar.
+  const cleanUrl = new URL(location.href);
+
+  ['error', 'error_code', 'error_description'].forEach(key => {
+    cleanUrl.searchParams.delete(key);
+    hashParams.delete(key);
+  });
+
+  if (
+    new URLSearchParams(location.hash.replace(/^#/, '')).has('error') ||
+    new URLSearchParams(location.hash.replace(/^#/, '')).has('error_code') ||
+    new URLSearchParams(location.hash.replace(/^#/, '')).has('error_description')
+  ) {
+    cleanUrl.hash = hashParams.toString()
+      ? `#${hashParams.toString()}`
+      : '';
+  }
+
+  history.replaceState({}, document.title, cleanUrl.pathname + cleanUrl.search + cleanUrl.hash);
 }
 
 $('#acct').onclick = async () => {
@@ -221,37 +331,231 @@ $('#af').onsubmit = async e => {
 
 /* ---------- shop ---------- */
 if ($('#grid')) {
-  const f = { cat: 'All', q: '', pf: '' }, cats = ['All', ...new Set(PRODUCTS.map(p => p.cat))];
+  let shopProducts = [];
+  let catalogueLoaded = false;
+
+  const f = { cat: 'All', q: '', pf: '' };
   const min = p => Math.min(...p.variants.map(v => v.price));
+
   const show = () => {
-    const [lo, hi] = f.pf ? f.pf.split('-').map(Number) : [0, 1e9], q = f.q.toLowerCase();
-    const list = PRODUCTS.filter(p => (f.cat === 'All' || p.cat === f.cat) && p.variants.some(v => v.price >= lo && v.price <= hi) && (!q || (p.name + p.cat + p.variants.map(v => v.name).join(' ')).toLowerCase().includes(q)));
-    $('#chips').innerHTML = cats.map(c => `<button class="chip ${c === f.cat ? 'on' : ''}" data-c="${esc(c)}">${esc(c)}</button>`).join('');
-    $('#grid').innerHTML = list.length ? list.map(p => `<article class="card" data-id="${p.id}" tabindex="0"><div class="media"><span>${p.emoji}</span><img src="images/${p.id}.jpg" alt="${esc(p.name)}" loading="lazy" onerror="this.remove()"></div><div class="cb"><small>${esc(p.cat)}</small><h3>${esc(p.name)}</h3><p>${p.variants.length} ${p.pick}${p.variants.length > 1 ? 's' : ''} · from <b>${fmt(min(p))}</b></p><span class="btn sm">Choose ${p.pick}</span></div></article>`).join('') : '<p class="muted">Nothing matches. Try clearing a filter.</p>';
+    if (!catalogueLoaded) {
+      $('#chips').innerHTML = '';
+      $('#grid').innerHTML = '<p class="muted">Loading products...</p>';
+      return;
+    }
+    const cats = ['All', ...new Set(shopProducts.map(p => p.cat))];
+    const [lo, hi] = f.pf ? f.pf.split('-').map(Number) : [0, 1e9];
+    const q = f.q.toLowerCase();
+
+    if (!cats.includes(f.cat)) f.cat = 'All';
+
+    const list = shopProducts.filter(p =>
+      (f.cat === 'All' || p.cat === f.cat) &&
+      p.variants.some(v => v.price >= lo && v.price <= hi) &&
+      (!q || (
+        p.name + p.cat + p.variants.map(v => v.name).join(' ')
+      ).toLowerCase().includes(q))
+    );
+
+    $('#chips').innerHTML = cats.map(c =>
+      `<button class="chip ${c === f.cat ? 'on' : ''}" data-c="${esc(c)}">${esc(c)}</button>`
+    ).join('');
+
+    $('#grid').innerHTML = list.length ? list.map(p => {
+      const fallbackImage = `images/${p.id}.jpg`;
+      const image = p.imageUrl || fallbackImage;
+
+      return `
+        <article class="card" data-id="${esc(p.id)}" tabindex="0">
+          <div class="media">
+            <span>${esc(p.emoji)}</span>
+            <img
+              src="${esc(image)}"
+              ${p.imageUrl ? `data-fallback="${esc(fallbackImage)}"` : ''}
+              alt="${esc(p.name)}"
+              loading="lazy"
+              onerror="if(this.dataset.fallback){this.src=this.dataset.fallback;this.dataset.fallback=''}else{this.remove()}"
+            >
+          </div>
+          <div class="cb">
+            <small>${esc(p.cat)}</small>
+            <h3>${esc(p.name)}</h3>
+            <p>${p.variants.length} ${esc(p.pick)}${p.variants.length > 1 ? 's' : ''} · from <b>${fmt(min(p))}</b></p>
+            ${p.is_available
+              ? `<span class="btn sm">Choose ${esc(p.pick)}</span>`
+              : '<span class="btn sm disabled">Out of stock</span>'}
+          </div>
+        </article>
+      `;
+    }).join('') : '<p class="muted">Nothing matches. Try clearing a filter.</p>';
   };
-  $('#chips').onclick = e => { const c = e.target.dataset.c; if (c) { f.cat = c; show(); } };
-  $('#q').oninput = e => { f.q = e.target.value; show(); };
-  $('#pf').onchange = e => { f.pf = e.target.value; show(); };
+
+  const loadShopProducts = async () => {
+    if (!sb) {
+      $('#chips').innerHTML = '';
+      $('#grid').innerHTML = '<p class="muted">The menu is temporarily unavailable. Please try again later.</p>';
+      return;
+    }
+
+    try {
+      const [
+        { data: categories, error: categoryError },
+        { data: products, error: productError },
+        { data: variants, error: variantError }
+      ] = await Promise.all([
+        sb.from('product_categories')
+          .select('id, name, sort_order')
+          .order('sort_order', { ascending: true }),
+
+        sb.from('products')
+          .select('id, slug, category_id, name, emoji, description, pick, is_available, image_path, sort_order')
+          .order('sort_order', { ascending: true }),
+
+        sb.from('product_variants')
+          .select('id, product_id, name, price, sort_order')
+          .order('sort_order', { ascending: true })
+      ]);
+
+      if (categoryError) throw categoryError;
+      if (productError) throw productError;
+      if (variantError) throw variantError;
+
+      const categoryNames = new Map(
+        categories.map(category => [category.id, category.name])
+      );
+
+      shopProducts = products.map(product => {
+        const productVariants = variants
+          .filter(variant => variant.product_id === product.id)
+          .map(variant => ({
+            name: variant.name,
+            price: Number(variant.price)
+          }));
+
+        let imageUrl = '';
+
+        if (product.image_path) {
+          const { data } = sb.storage
+            .from('product-images')
+            .getPublicUrl(product.image_path);
+
+          imageUrl = data?.publicUrl || '';
+        }
+
+        return {
+          id: product.slug,
+          cat: categoryNames.get(product.category_id) || 'Uncategorised',
+          emoji: product.emoji || '',
+          name: product.name,
+          desc: product.description || '',
+          pick: product.pick || 'option',
+          variants: productVariants,
+          is_available: product.is_available,
+          imageUrl
+        };
+      }).filter(product => product.variants.length > 0);
+
+      catalogueLoaded = true;
+      show();
+    } catch (error) {
+      console.error('Could not load the live product catalogue:', error);
+      catalogueLoaded = false;
+      $('#chips').innerHTML = '';
+      $('#grid').innerHTML = '<p class="muted">The menu could not be loaded. Please refresh the page and try again.</p>';
+    }
+  };
+
+  $('#chips').onclick = e => {
+    const c = e.target.dataset.c;
+    if (c) {
+      f.cat = c;
+      show();
+    }
+  };
+
+  $('#q').oninput = e => {
+    f.q = e.target.value;
+    show();
+  };
+
+  $('#pf').onchange = e => {
+    f.pf = e.target.value;
+    show();
+  };
+
   const pick = id => {
-    const p = PRODUCTS.find(x => x.id === id);
-    $('#vb').innerHTML = `<div class="dh"><h3>${esc(p.name)}</h3><button class="rm" data-close aria-label="Close">✕</button></div><p class="muted">${esc(p.desc)}</p><p><b>Select a ${p.pick}:</b></p>${p.variants.map((v, i) => `<div class="vr"><span>${esc(v.name)}</span><b>${fmt(v.price)}</b><button class="btn sm" data-v="${i}">Add</button></div>`).join('')}`;
-    $('#vb').onclick = e => { const b = e.target.closest('[data-v]'); if (!b) return; add(p, p.variants[b.dataset.v]); b.textContent = 'Added ✓'; setTimeout(() => b.textContent = 'Add', 1200); };
+    const p = shopProducts.find(x => x.id === id);
+
+    if (!p || !p.is_available) return;
+
+    $('#vb').innerHTML = `
+      <div class="dh">
+        <h3>${esc(p.name)}</h3>
+        <button class="rm" data-close aria-label="Close">✕</button>
+      </div>
+      <p class="muted">${esc(p.desc)}</p>
+      <p><b>Select a ${esc(p.pick)}:</b></p>
+      ${p.variants.map((v, i) => `
+        <div class="vr">
+          <span>${esc(v.name)}</span>
+          <b>${fmt(v.price)}</b>
+          <button class="btn sm" data-v="${i}">Add</button>
+        </div>
+      `).join('')}
+    `;
+
+    $('#vb').onclick = e => {
+      const b = e.target.closest('[data-v]');
+      if (!b) return;
+
+      if (!p.is_available) return;
+
+      const added = add(p, p.variants[Number(b.dataset.v)]);
+
+      if (added) {
+        b.textContent = 'Added ✓';
+        setTimeout(() => b.textContent = 'Add', 1200);
+      }
+    };
+
     openM('vm');
   };
-  $('#grid').onclick = e => { const c = e.target.closest('.card'); if (c) pick(c.dataset.id); };
-  $('#grid').onkeydown = e => { if (e.key === 'Enter') e.target.click(); };
+
+  $('#grid').onclick = e => {
+    const c = e.target.closest('.card');
+    if (c) pick(c.dataset.id);
+  };
+
+  $('#grid').onkeydown = e => {
+    if (e.key === 'Enter' && e.target.classList.contains('card')) {
+      pick(e.target.dataset.id);
+    }
+  };
+
   show();
+  loadShopProducts();
 }
 
 /* ---------- checkout ---------- */
 if ($('#cf')) {
-  prefill();
+  if (!cart.length) {
+    showEmptyCartModal();
+  } else {
+    prefill();
+  }
+
   $('#cf').onsubmit = async e => {
-    e.preventDefault(); if (!cart.length) return alert('Your cart is empty.');
+    e.preventDefault();
+
+    if (!cart.length) {
+      showEmptyCartModal();
+      return;
+    }
+
     const b = $('#place');
     const originalText = b.textContent;
     b.disabled = true;
-    b.textContent = 'Placing order…';
+    b.textContent = 'Placing order';
 
     const d = Object.fromEntries(new FormData(e.target));
     const uploadToken = makeUploadToken();
@@ -259,7 +563,9 @@ if ($('#cf')) {
     const o = {
       id: 'VS-' + Date.now().toString(36).toUpperCase(),
       ...d,
-      items: cart.map(({ name, variant, price, qty }) => ({ name, variant, price, qty })),
+      items: cart.map(({ name, variant, price, qty }) => ({
+        name, variant, price, qty
+      })),
       total: total()
     };
 
@@ -271,22 +577,57 @@ if ($('#cf')) {
     }
 
     try {
-      const { error } = await sb.from('orders').insert({
-        order_ref: o.id,
-        user_id: user?.id || null,
-        customer: { name: d.name, email: d.email, phone: d.phone, address: d.address, note: d.note },
-        items: o.items,
-        total: o.total,
-        payment_upload_token_hash: await hashUploadToken(uploadToken)
-      });
+      const { data: savedOrder, error } = await sb.rpc(
+        'create_customer_order',
+        {
+          p_order_ref: o.id,
+          p_customer: {
+            name: d.name,
+            email: d.email,
+            phone: d.phone,
+            address: d.address,
+            note: d.note
+          },
+          p_items: cart.map(({ key, variant, price, qty }) => ({
+            key,
+            variant,
+            price,
+            qty
+          })),
+          p_payment_upload_token_hash: await hashUploadToken(uploadToken)
+        }
+      );
 
       if (error) throw error;
 
+      if (
+        !savedOrder ||
+        !savedOrder.order_ref ||
+        !Array.isArray(savedOrder.items)
+      ) {
+        throw new Error('The database returned an invalid order confirmation.');
+      }
+
+      // Use the authoritative order details returned by Supabase.
+      o.id = savedOrder.order_ref;
+      o.items = savedOrder.items;
+      o.total = Number(savedOrder.total);
+
       if (user) {
         const { error: profileError } = await sb.auth.updateUser({
-          data: { name: d.name, phone: d.phone, address: d.address }
+          data: {
+            name: d.name,
+            phone: d.phone,
+            address: d.address
+          }
         });
-        if (profileError) console.warn('Order saved, but profile details were not updated:', profileError.message);
+
+        if (profileError) {
+          console.warn(
+            'Order saved, but profile details were not updated:',
+            profileError.message
+          );
+        }
       }
 
       // Email notifications are optional and must not block a successfully saved order.
@@ -296,16 +637,21 @@ if ($('#cf')) {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ ...o, uploadToken })
         });
-        if (!response.ok) console.warn('Order email notification failed:', response.status);
+
+        if (!response.ok) {
+          console.warn('Order email notification failed:', response.status);
+        }
       } catch (mailError) {
         console.warn('Order email notification could not be sent:', mailError);
       }
 
       sessionStorage.setItem('lastOrder', JSON.stringify(o));
       sessionStorage.setItem('paymentUploadToken', uploadToken);
+
       cart = [];
       save();
       location.href = 'order.html';
+
     } catch (error) {
       console.error('Order could not be saved:', error);
       alert('We could not save your order. No confirmation has been created. Please try again.');
@@ -331,6 +677,27 @@ if ($('#order')) {
 
   const proofForm = $('#proofForm');
   if (proofForm) {
+        const successModal = document.createElement('div');
+    successModal.id = 'order-success-modal';
+    successModal.className = 'modal';
+
+    successModal.innerHTML = `
+      <div class="box success-modal-box" role="dialog" aria-modal="true" aria-labelledby="order-success-title">
+        <div class="success-icon" aria-hidden="true">✓</div>
+        <h2 id="order-success-title">Order successfully placed!</h2>
+        <p>Your payment receipt has been received. An email will be sent once your payment is confirmed.</p>
+        <div class="success-modal-actions">
+          <button type="button" class="btn" id="successModalClose">OK</button>
+          <a href="index.html" class="btn">Back to Home</a>
+        </div>
+      </div>
+    `;
+
+    $('#order').appendChild(successModal);
+
+    $('#successModalClose').onclick = () => {
+      closeAll();
+    };
     const proofInput = $('#paymentProof');
     const proofButton = $('#proofSubmit');
     const proofMessage = $('#proofMessage');
@@ -372,16 +739,29 @@ if ($('#order')) {
             const response = await fetch('/api/payment-proof', {
               method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
             });
-            const result = await response.json();
-            if (!response.ok) throw new Error(result.error || 'Payment receipt could not be processed.');
-            return result;
+            const responseText = await response.text();
+          let result = {};
+
+          try {
+            result = responseText ? JSON.parse(responseText) : {};
+          } catch {
+            console.error('Invalid payment API response:', response.status, responseText);
+            throw new Error(`The payment service returned an invalid response (HTTP ${response.status}). Please try again.`);
+          }
+
+          if (!response.ok) {
+            throw new Error(result.error || `Payment receipt could not be processed (HTTP ${response.status}).`);
+          }
+
+          return result;
           };
           const signed = await request({ action: 'create-upload', orderRef: o.id, token: uploadToken, contentType: file.type, size: file.size });
           proofMessage.textContent = 'Uploading your receipt…';
           const { error: uploadError } = await sb.storage.from('payment-proofs').uploadToSignedUrl(signed.path, signed.token, file, { contentType: file.type, upsert: false });
           if (uploadError) throw uploadError;
           await request({ action: 'complete-upload', orderRef: o.id, token: uploadToken, path: signed.path });
-          setProofState('Your payment receipt is awaiting confirmation. You’ll receive an email once confirmed.', true);
+          setProofState('Your payment receipt is awaiting confirmation. You will receive an email once your payment is confirmed.', true);
+          openM('order-success-modal');
         } catch (error) {
           console.error('Payment evidence upload failed:', error);
           proofMessage.textContent = error.message || 'Upload failed. Please try again.';
@@ -396,7 +776,7 @@ if ($('#order')) {
 /* ---------- contact ---------- */
 if ($('#wf')) {
   $('#ci').innerHTML = `Questions, custom orders or party platters? Reach us any time.<br><br><b>WhatsApp / Call</b><br>${esc(S.phone)}<br><br><b>Email</b><br>${esc(S.email)}<br><br><b>Find us</b><br>${esc(S.address)}`;
-  $('#wf').onsubmit = e => { e.preventDefault(); const f = new FormData(e.target); window.open(`https://wa.me/${S.whatsapp}?text=${encodeURIComponent(`Hi, I'm ${f.get('n')}. ${f.get('m')}`)}`, '_blank'); };
+  $('#wf').onsubmit = e => { e.preventDefault();const f = new FormData(e.target); window.open(`https://wa.me/${S.whatsapp}?text=${encodeURIComponent(`Hi, I'm ${f.get('n')}. ${f.get('m')}`)}`, '_blank'); };
 }
 draw();
 })();

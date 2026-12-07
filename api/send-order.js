@@ -2,7 +2,9 @@
 const { createClient } = require('@supabase/supabase-js');
 const crypto = require('node:crypto');
 
-// Vercel serverless function. Secrets remain server-side.
+const hashToken = token =>
+  crypto.createHash('sha256').update(token).digest();
+
 module.exports = async (req, res) => {
   if (req.method !== 'POST') {
     return res.status(405).json({ error: 'Method not allowed.' });
@@ -44,8 +46,14 @@ module.exports = async (req, res) => {
     });
   }
 
+  let supabase;
+  let claimedOrderId = null;
+  let claimedOrderAttemptId = null;
+  let mailgunRequestStarted = false;
+  let mailgunRejected = false;
+
   try {
-    const supabase = createClient(
+    supabase = createClient(
       SUPABASE_URL,
       SUPABASE_SERVICE_ROLE_KEY,
       {
@@ -56,19 +64,22 @@ module.exports = async (req, res) => {
       }
     );
 
-    // Retrieve the saved order, not customer details supplied by the browser.
     const { data: order, error: orderError } = await supabase
       .from('orders')
-      .select('order_ref, customer, items, total, payment_upload_token_hash')
+      .select(`
+        id,
+        order_ref,
+        customer,
+        items,
+        total,
+        payment_upload_token_hash,
+        order_notification_email_status,
+        order_notification_email_started_at
+      `)
       .eq('order_ref', id)
       .maybeSingle();
 
-    if (orderError) {
-      console.error('Order lookup failed:', orderError.message);
-      return res.status(500).json({
-        error: 'Could not verify the order.'
-      });
-    }
+    if (orderError) throw orderError;
 
     if (!order) {
       return res.status(404).json({
@@ -87,18 +98,49 @@ module.exports = async (req, res) => {
       });
     }
 
-    const submittedHash = crypto
-      .createHash('sha256')
-      .update(uploadToken)
-      .digest();
-
+    const submittedHash = hashToken(uploadToken);
     const savedHash = Buffer.from(storedHash, 'hex');
 
-    if (!crypto.timingSafeEqual(submittedHash, savedHash)) {
+    if (
+      submittedHash.length !== savedHash.length ||
+      !crypto.timingSafeEqual(submittedHash, savedHash)
+    ) {
       return res.status(403).json({
         error: 'Order verification failed.'
       });
     }
+
+    if (order.order_notification_email_status === 'sent') {
+      return res.status(200).json({
+        ok: true,
+        alreadySent: true
+      });
+    }
+    const attemptId = crypto.randomUUID();
+    const { data: claimedOrder, error: claimError } = await supabase
+      .from('orders')
+      .update({
+        order_notification_email_status: 'sending',
+        order_notification_email_started_at: new Date().toISOString(),
+        order_notification_email_attempt_id: attemptId,
+        order_notification_email_error: null
+      })
+      .eq('id', order.id)
+      .in('order_notification_email_status', [
+        'not_sent',
+        'failed'
+      ])
+      .select('id')
+      .maybeSingle();
+
+    if (claimError) throw claimError;
+    if (!claimedOrder) {
+      return res.status(409).json({
+        error: 'The order notification is already being processed or has changed. Please investigate its status before retrying.'
+      });
+    }
+    claimedOrderId = order.id;
+    claimedOrderAttemptId = attemptId;
 
     const customer = order.customer || {};
     const name = String(customer.name || '');
@@ -112,9 +154,7 @@ module.exports = async (req, res) => {
       !Array.isArray(order.items) ||
       !order.items.length
     ) {
-      return res.status(400).json({
-        error: 'Saved order details are incomplete.'
-      });
+      throw new Error('Saved order details are incomplete.');
     }
 
     const escapeHtml = value =>
@@ -128,14 +168,14 @@ module.exports = async (req, res) => {
     };
 
     const money = value =>
-      '₦' + number(value).toLocaleString('en-NG');
+      '\u20A6' + number(value).toLocaleString('en-NG');
 
     const table = `
       <table cellpadding="6" style="border-collapse:collapse">
         ${order.items.map(item => `
           <tr>
             <td>${escapeHtml(item.name)} (${escapeHtml(item.variant)})</td>
-            <td>× ${number(item.qty)}</td>
+            <td>\u00D7 ${number(item.qty)}</td>
             <td align="right">${money(number(item.price) * number(item.qty))}</td>
           </tr>
         `).join('')}
@@ -150,8 +190,10 @@ module.exports = async (req, res) => {
       ? 'https://api.eu.mailgun.net'
       : 'https://api.mailgun.net';
 
-    const send = (to, subject, html) =>
-      fetch(`${base}/v3/${MAILGUN_DOMAIN}/messages`, {
+    mailgunRequestStarted = true;
+    const result = await fetch(
+      `${base}/v3/${MAILGUN_DOMAIN}/messages`,
+      {
         method: 'POST',
         headers: {
           Authorization: 'Basic ' +
@@ -159,61 +201,76 @@ module.exports = async (req, res) => {
         },
         body: new URLSearchParams({
           from: FROM_EMAIL,
-          to,
-          subject,
-          html
+          to: OWNER_EMAIL,
+          subject: `New order ${order.order_ref} from ${name}`,
+          html: `
+            <h2>New order received</h2>
+            <p><b>Order ID:</b> ${escapeHtml(order.order_ref)}</p>
+            <p>
+              <b>Customer:</b> ${escapeHtml(name)}<br>
+              <b>Email:</b> ${escapeHtml(email)}<br>
+              <b>Phone:</b> ${escapeHtml(phone)}<br>
+              <b>Delivery address:</b> ${escapeHtml(address)}
+            </p>
+            ${note ? `<p><b>Customer note:</b> ${escapeHtml(note)}</p>` : ''}
+            ${table}
+            <p>Please log in to the Treats By Rii admin dashboard to review this order and confirm payment after checking the submitted payment evidence.</p>
+          `
         })
-      });
+      }
+    );
 
-    const results = await Promise.all([
-      send(
-        OWNER_EMAIL,
-        `New order ${escapeHtml(order.order_ref)} from ${escapeHtml(name)}`,
-        `
-          <h2>New order received</h2>
-          <p><b>Order ID:</b> ${escapeHtml(order.order_ref)}</p>
-          <p>
-            <b>Customer:</b> ${escapeHtml(name)}<br>
-            <b>Email:</b> ${escapeHtml(email)}<br>
-            <b>Phone:</b> ${escapeHtml(phone)}<br>
-            <b>Delivery address:</b> ${escapeHtml(address)}
-          </p>
-          ${note ? `<p><b>Customer note:</b> ${escapeHtml(note)}</p>` : ''}
-          ${table}
-          <p>Please log in to the Treats By Rii admin dashboard to review this order and confirm payment after checking the submitted payment evidence.</p>
-        `
-      ),
-      send(
-        email,
-        `We've received your order ${escapeHtml(order.order_ref)}`,
-        `
-          <h2>Thank you, ${escapeHtml(name)}!</h2>
-          <p>We've successfully received your order <b>${escapeHtml(order.order_ref)}</b>.</p>
-          <p>Once your payment has been confirmed, your order will be processed.</p>
-          ${table}
-          <p><b>Delivery address:</b> ${escapeHtml(address)}</p>
-          <p>Thank you for choosing Treats By Rii. We appreciate your order!</p>
-        `
-      )
-    ]);
+    if (!result.ok) {
+      mailgunRejected = result.status >= 400 && result.status < 500;
 
-    const failed = results.filter(result => !result.ok);
-
-    if (failed.length) {
-      console.error(
-        'Mailgun delivery failed. HTTP statuses:',
-        failed.map(result => result.status)
-      );
-
-      return res.status(502).json({
-        error: 'One or more emails could not be sent.'
-      });
+      throw new Error(`Mailgun returned HTTP ${result.status}.`);
     }
+
+   const { data: sentOrder, error: successError } = await supabase
+      .from('orders')
+      .update({
+        order_notification_email_status: 'sent',
+        order_notification_email_sent_at: new Date().toISOString(),
+        order_notification_email_started_at: null,
+        order_notification_email_error: null
+      })
+      .eq('id', claimedOrderId)
+      .eq('order_notification_email_status', 'sending')
+      .eq('order_notification_email_attempt_id', attemptId)
+      .select('id')
+      .maybeSingle();
+
+    if (successError) throw successError;
+
+    if (!sentOrder) {
+      throw new Error(
+        'Mailgun accepted the email, but the database did not confirm the status update.'
+      );
+    }
+
+    claimedOrderId = null;
 
     return res.status(200).json({ ok: true });
 
   } catch (error) {
     console.error('Order email error:', error.message);
+
+    if (supabase && claimedOrderId && (!mailgunRequestStarted || mailgunRejected)) {
+      const { error: failureError } = await supabase
+        .from('orders')
+        .update({
+          order_notification_email_status: 'failed',
+          order_notification_email_started_at: null,
+          order_notification_email_error: String(error.message).slice(0, 1000)
+        })
+        .eq('id', claimedOrderId)
+        .eq('order_notification_email_status', 'sending')
+        .eq('order_notification_email_attempt_id', claimedOrderAttemptId);
+
+      if (failureError) {
+        console.error('Could not record email failure:', failureError.message);
+      }
+    }
 
     return res.status(502).json({
       error: 'Email notification failed.'

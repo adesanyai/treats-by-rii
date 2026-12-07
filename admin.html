@@ -16,15 +16,28 @@
 </head>
 
 <body class="admin-page">
+<header class="admin-header">
+  <a href="index.html" class="admin-brand">
+    <img src="images/logo.png" alt="Treats By Rii logo">
+    <span>Treats By Rii</span>
+  </a>
 
-  <header class="admin-header">
-    <a href="index.html" class="admin-brand">Treats By Rii</a>
+  <nav class="admin-nav" id="admin-nav">
+    <a href="index.html">Home</a>
+    <a href="index.html#shop">Menu</a>
+    <a href="about.html">About</a>
+    <a href="contact.html">Contact</a>
+  </nav>
 
-    <div class="admin-header-actions">
-      <span id="admin-user-email"></span>
-      <button id="admin-signout" type="button">Sign out</button>
-    </div>
-  </header>
+  <div class="admin-header-actions">
+    <span id="admin-user-email"></span>
+    <button id="admin-signout" type="button">Sign out</button>
+  </div>
+
+  <button id="admin-burger" type="button" aria-label="Open menu" aria-expanded="false">☰</button>
+</header>
+
+
 
   <main class="admin-container">
 
@@ -126,6 +139,16 @@
         Order history
         <span id="history-count">0</span>
       </button>
+
+      <button
+        type="button"
+        class="admin-tab"
+        data-view="products"
+        aria-pressed="false"
+      >
+        Product management
+      </button>
+
     </nav>
 
     <section id="payment-view" class="admin-view">
@@ -166,6 +189,169 @@
         <p>Order history will appear here.</p>
       </div>
     </section>
+
+
+    <section id="products-view" class="admin-view" hidden>
+      <div class="admin-view-heading">
+        <div>
+          <h2>Product management</h2>
+          <p>Manage your menu, categories, product options and stock availability.</p>
+        </div>
+      </div>
+
+      <div id="product-management-message" role="status" aria-live="polite"></div>
+
+      <!-- Category management -->
+      <section class="product-management-section">
+        <div class="product-section-heading">
+          <div>
+            <h3>Categories</h3>
+            <p>Add, rename or remove menu categories.</p>
+          </div>
+        </div>
+
+        <form id="category-form" class="category-form">
+          <input
+            type="text"
+            id="category-name"
+            maxlength="60"
+            placeholder="Enter category name"
+            aria-label="Category name"
+            required
+          >
+          <button type="submit" id="category-submit">Add category</button>
+        </form>
+
+        <div id="category-list">
+          <p>Loading categories...</p>
+        </div>
+      </section>
+
+      <!-- Product creation and editing -->
+      <section class="product-management-section">
+        <div class="product-section-heading">
+          <div>
+            <h3 id="product-form-heading">Add a product</h3>
+            <p>Create a product and assign it to a menu category.</p>
+          </div>
+        </div>
+
+        <form id="product-form">
+          <input type="hidden" id="product-edit-id">
+
+          <div class="product-form-grid">
+            <label>
+              Category
+              <select id="product-category" required>
+                <option value="">Select a category</option>
+              </select>
+            </label>
+
+            <label>
+              Product name
+              <input type="text" id="product-name" maxlength="100" required>
+            </label>
+
+            <label>
+              Product identifier
+              <input type="text" id="product-slug" maxlength="100" required>
+            </label>
+
+            <label>
+              Placeholder emoji
+              <input type="text" id="product-emoji" maxlength="12">
+            </label>
+
+            <label>
+              Option label
+              <input
+                type="text"
+                id="product-pick"
+                maxlength="30"
+                placeholder="e.g. flavour, size or pack"
+                required
+              >
+            </label>
+
+            <label class="product-description-field">
+              Description
+              <textarea id="product-description" maxlength="500" rows="3"></textarea>
+            </label>
+
+                        <div class="product-image-field">
+              <label for="product-image">Product image</label>
+
+              <input
+                type="file"
+                id="product-image"
+                accept="image/jpeg,image/png,image/webp"
+              >
+
+              <p>JPG, PNG or WebP. Maximum file size: 5 MB.</p>
+
+              <div id="product-image-preview-wrap" hidden>
+                <img
+                  id="product-image-preview"
+                  alt="Product image preview"
+                >
+
+                <button
+                  type="button"
+                  id="product-image-remove"
+                >
+                  Remove image
+                </button>
+              </div>
+            </div>
+
+            <div id="initial-variant-fields" class="product-form-grid">
+              <label>
+                First variant name
+                <input
+                  type="text"
+                  id="product-first-variant"
+                  maxlength="80"
+                  placeholder="e.g. Classic"
+                >
+              </label>
+
+              <label>
+                First variant price (₦)
+                <input
+                  type="number"
+                  id="product-first-price"
+                  min="0"
+                  max="100000000"
+                  step="1"
+                  placeholder="e.g. 6500"
+                >
+              </label>
+            </div>
+
+          </div>
+
+          <div class="product-form-actions">
+            <button type="submit" id="product-submit">Add product</button>
+            <button type="button" id="product-cancel-edit" hidden>Cancel editing</button>
+          </div>
+        </form>
+      </section>
+
+      <!-- Existing products -->
+      <section class="product-management-section">
+        <div class="product-section-heading">
+          <div>
+            <h3>Your products</h3>
+            <p>Edit product details, manage variants and update stock.</p>
+          </div>
+        </div>
+
+        <div id="product-list">
+          <p>Loading products...</p>
+        </div>
+      </section>
+    </section>
+
 
   </main>
 
